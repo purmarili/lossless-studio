@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from lossless_merger import ffmpeg_tools as ff  # noqa: E402
+from lossless_studio import ffmpeg_tools as ff  # noqa: E402
 
 # (file name, creation_time, test pattern, tone Hz)
 CLIPS_4K = [  # same "camera" settings -> identical codec headers

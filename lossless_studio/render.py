@@ -1348,7 +1348,7 @@ def render_project(project: Project, output: Path, on_progress: ProgressFn, canc
 
         # ---- audio ---------------------------------------------------------
         audio_input: list[str] = []
-        td = tempfile.mkdtemp(prefix="lvm-", dir=str(parts_dir))
+        td = tempfile.mkdtemp(prefix="ls-", dir=str(parts_dir))
         if has_audio and target.audio_copy:
             files, durs = [], []
             for j, s in enumerate(segs, 1):
@@ -1460,7 +1460,7 @@ def preview_frame(seg: Segment, project: Project, t_local: float, width: int,
     """PNG of segment *seg* at *t_local* seconds into it (without the overlay
     tracks; the preview draws those itself). Stabilization is not previewed."""
     target = target or make_target(project)
-    with tempfile.TemporaryDirectory(prefix="lvm-pv-") as td:
+    with tempfile.TemporaryDirectory(prefix="ls-pv-") as td:
         ctx = _Ctx(project, target, Path(td))
         g = _Graph()
         L = seg.length

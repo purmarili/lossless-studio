@@ -13,11 +13,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lossless_merger import ffmpeg_tools as ff  # noqa: E402
-from lossless_merger.compat import analyze, container_problem, encode_target, suggested_extension  # noqa: E402
-from lossless_merger.media import probe, scan_folder, sort_chronologically, thumbnail_png  # noqa: E402
-from lossless_merger import compat  # noqa: E402
-from lossless_merger.merger import (BLEND, DUPLICATE, Cancelled, merge_conform, merge_fit,  # noqa: E402
+from lossless_studio import ffmpeg_tools as ff  # noqa: E402
+from lossless_studio.compat import analyze, container_problem, encode_target, suggested_extension  # noqa: E402
+from lossless_studio.media import probe, scan_folder, sort_chronologically, thumbnail_png  # noqa: E402
+from lossless_studio import compat  # noqa: E402
+from lossless_studio.merger import (BLEND, DUPLICATE, Cancelled, merge_conform, merge_fit,  # noqa: E402
                                     merge_lossless, merge_reencode, needs_header_embedding)
 from tests import make_samples  # noqa: E402
 
@@ -70,7 +70,7 @@ def load(folder: Path):
 class EngineTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = Path(tempfile.mkdtemp(prefix="lvm-test-"))
+        cls.root = Path(tempfile.mkdtemp(prefix="ls-test-"))
         make_samples.main(cls.root)
         cls.out = cls.root / "out"
         cls.out.mkdir()

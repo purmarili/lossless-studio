@@ -39,10 +39,10 @@ def find_binary(name: str) -> str:
     """Return the full path of ``ffmpeg`` / ``ffprobe``.
 
     Search order: bundled copy, project ``ffmpeg`` folder, then ``PATH``.
-    An explicit override can be given with ``LVM_FFMPEG_DIR``.
+    An explicit override can be given with ``LOSSLESS_STUDIO_FFMPEG_DIR``.
     """
     exe = f"{name}.exe" if os.name == "nt" else name
-    override = os.environ.get("LVM_FFMPEG_DIR")
+    override = os.environ.get("LOSSLESS_STUDIO_FFMPEG_DIR") or os.environ.get("LVM_FFMPEG_DIR")
     dirs = ([Path(override)] if override else []) + _candidate_dirs()
     for d in dirs:
         p = d / exe

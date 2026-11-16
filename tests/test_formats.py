@@ -16,9 +16,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lossless_merger import compat, ffmpeg_tools as ff, merger, render  # noqa: E402
-from lossless_merger.media import probe, scan_folder, sort_chronologically  # noqa: E402
-from lossless_merger.project import Project, Segment  # noqa: E402
+from lossless_studio import compat, ffmpeg_tools as ff, merger, render  # noqa: E402
+from lossless_studio.media import probe, scan_folder, sort_chronologically  # noqa: E402
+from lossless_studio.project import Project, Segment  # noqa: E402
 from tests import make_formats  # noqa: E402
 from tests.test_engine import decoded_hashes  # noqa: E402
 
@@ -35,7 +35,7 @@ def clean_decode(path: Path) -> str:
 class FormatTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = Path(tempfile.mkdtemp(prefix="lvm-formats-"))
+        cls.root = Path(tempfile.mkdtemp(prefix="ls-formats-"))
         make_formats.main(cls.root)
         cls.out = cls.root / "_out"
         cls.out.mkdir()
@@ -68,7 +68,7 @@ class FormatTests(unittest.TestCase):
             self.assertTrue(c.v and c.duration > 2.5, f.name)
 
     def test_360_detection_and_conversion(self):
-        from lossless_merger import reframe
+        from lossless_studio import reframe
         two = probe(self.root / "insta360" / "VID_20251003_130500_00_002.insv")
         pair = probe(self.root / "insta360" / "VID_20251003_131000_00_003.insv")
         flat = probe(self.root / "insta360" / "VID_20251003_130000_00_001.mp4")

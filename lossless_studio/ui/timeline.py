@@ -27,7 +27,7 @@ AUDIO_H = 30
 GAP = 6
 EDGE = 7               # px grab zone for trimming
 
-CLIP_MIME = "application/x-lvm-clip"   # drag from the media bin: clip ids, one per line
+CLIP_MIME = "application/x-lossless-studio-clip"   # drag from the media bin: clip ids, one per line
 
 TEXT_COL = "#c77dff"
 OVL_COL = "#3fb7a7"

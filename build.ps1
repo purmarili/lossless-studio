@@ -46,7 +46,7 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 # 2. FFmpeg ---------------------------------------------------------------------
 if (-not ((Test-Path "ffmpeg\ffmpeg.exe") -and (Test-Path "ffmpeg\ffprobe.exe"))) {
     Step "Downloading FFmpeg"
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("lvm-ffmpeg-" + [guid]::NewGuid())
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ls-ffmpeg-" + [guid]::NewGuid())
     New-Item -ItemType Directory $tmp | Out-Null
     try {
         Invoke-WebRequest -Uri $FFmpegUrl -OutFile "$tmp\ffmpeg.zip"
@@ -66,7 +66,7 @@ if (-not ((Test-Path "ffmpeg\ffmpeg.exe") -and (Test-Path "ffmpeg\ffprobe.exe"))
 # 2b. whisper.cpp (offline speech recognition for auto captions) --------------------
 if (-not (Test-Path "whisper\whisper-cli.exe")) {
     Step "Downloading whisper.cpp"
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("lvm-whisper-" + [guid]::NewGuid())
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ls-whisper-" + [guid]::NewGuid())
     New-Item -ItemType Directory $tmp | Out-Null
     try {
         Invoke-WebRequest -Uri $WhisperUrl -OutFile "$tmp\whisper.zip"

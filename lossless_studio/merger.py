@@ -413,7 +413,7 @@ def merge_smart(clips: list[Clip], output: Path, convert_ids: set[str], fps: flo
                     audio_sources[i - 1] = dst
 
         tmp_out = _temp_output(output)
-        with tempfile.TemporaryDirectory(prefix="lvm-") as td:
+        with tempfile.TemporaryDirectory(prefix="ls-") as td:
             rot = ["-display_rotation:v:0", str(ref.v.rotation)] if ref.v.rotation else []
             common = ["-c", "copy", "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
                       *_container_args(ref, clips[0], output), "-n", str(tmp_out)]

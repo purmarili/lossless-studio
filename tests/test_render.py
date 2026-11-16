@@ -14,10 +14,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lossless_merger import ffmpeg_tools as ff  # noqa: E402
-from lossless_merger import render  # noqa: E402
-from lossless_merger.media import image_clip, probe  # noqa: E402
-from lossless_merger.project import AudioItem, OverlayItem, Project, Segment, TextItem, Transform  # noqa: E402
+from lossless_studio import ffmpeg_tools as ff  # noqa: E402
+from lossless_studio import render  # noqa: E402
+from lossless_studio.media import image_clip, probe  # noqa: E402
+from lossless_studio.project import AudioItem, OverlayItem, Project, Segment, TextItem, Transform  # noqa: E402
 from tests.test_engine import decoded_hashes, frame_times, psnr_frames  # noqa: E402
 
 FF = None
@@ -40,7 +40,7 @@ X265 = "log-level=error:keyint=30:min-keyint=30:bframes=4"
 class RenderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = Path(tempfile.mkdtemp(prefix="lvm-render-"))
+        cls.root = Path(tempfile.mkdtemp(prefix="ls-render-"))
         r = cls.root
         make(r / "open.mov", ["-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", X265], pix="yuv420p10le",
              two_audio=True)

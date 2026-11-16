@@ -9,9 +9,9 @@ def main() -> int:
     from PySide6.QtGui import QFont, QGuiApplication
     from PySide6.QtWidgets import QApplication
 
-    from lossless_merger import APP_NAME, APP_VERSION
-    from lossless_merger.ui import theme
-    from lossless_merger.ui.main_window import MainWindow
+    from lossless_studio import APP_NAME, APP_VERSION
+    from lossless_studio.ui import theme
+    from lossless_studio.ui.main_window import MainWindow
 
     if sys.platform == "win32":
         try:  # own taskbar icon/group instead of python.exe's

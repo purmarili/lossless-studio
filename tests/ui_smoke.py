@@ -17,9 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog  # noqa: E402
 
-from lossless_merger import compat, ffmpeg_tools as ff  # noqa: E402
-from lossless_merger.media import probe  # noqa: E402
-from lossless_merger.ui import main_window as mw, theme  # noqa: E402
+from lossless_studio import compat, ffmpeg_tools as ff  # noqa: E402
+from lossless_studio.media import probe  # noqa: E402
+from lossless_studio.ui import main_window as mw, theme  # noqa: E402
 
 samples, shots = Path(sys.argv[1]), Path(sys.argv[2])
 shots.mkdir(parents=True, exist_ok=True)
@@ -162,8 +162,8 @@ assert any(s.kind == "freeze" for s in win.project.segments)
 last = win.project.segments[-1]
 win._select("segment", last.id)
 insp.segment_page.tabs.setCurrentIndex(3)
-insp.segment_page._kb_preset(*[__import__("lossless_merger.project", fromlist=["Transform"]).Transform(1.0),
-                               __import__("lossless_merger.project", fromlist=["Transform"]).Transform(1.3)])
+insp.segment_page._kb_preset(*[__import__("lossless_studio.project", fromlist=["Transform"]).Transform(1.0),
+                               __import__("lossless_studio.project", fromlist=["Transform"]).Transform(1.3)])
 insp.segment_page._look_preset("warm")
 assert last.edit.tf_end is not None and last.edit.look == "warm"
 
@@ -308,8 +308,8 @@ win.dirty = False
 fmt_root = samples.parent / "formats"
 insv = fmt_root / "insta360" / "VID_20251003_130500_00_002.insv"
 if insv.exists():
-    from lossless_merger.ui import reframe_dialog
-    from lossless_merger import reframe as rf
+    from lossless_studio.ui import reframe_dialog
+    from lossless_studio import reframe as rf
     reframe_dialog.ReframeDialog.result_view = lambda self: (rf.View360(yaw=45), False)
     n0 = len(win.project.segments)
     win._on_media_dropped([str(insv)], "paths", ("index", 0))

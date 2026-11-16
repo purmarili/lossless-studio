@@ -143,7 +143,7 @@ def output_path(clip: Clip, view: View360) -> Path:
     name = f"{clip.path.stem}_{tag}.mp4"
     for folder in (clip.path.parent, sub("converted")):
         try:
-            probe_file = folder / f".lvm_write_test_{threading.get_ident()}"
+            probe_file = folder / f".ls_write_test_{threading.get_ident()}"
             probe_file.write_bytes(b"")
             probe_file.unlink()
         except OSError:

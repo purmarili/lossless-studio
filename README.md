@@ -233,7 +233,7 @@ python -m venv .venv
 .\.venv\Scripts\python main.py
 ```
 
-FFmpeg is searched for in this order: `LVM_FFMPEG_DIR` env var → bundled `ffmpeg\` folder → `PATH`.
+FFmpeg is searched for in this order: `LOSSLESS_STUDIO_FFMPEG_DIR` env var → bundled `ffmpeg\` folder → `PATH`.
 
 ## Building the Windows executable
 
@@ -280,7 +280,7 @@ The script creates `.venv`, installs dependencies, downloads FFmpeg 9.0 (BtbN GP
 
 ```
 main.py                       entry point
-lossless_merger/
+lossless_studio/
   ffmpeg_tools.py             locate & run ffmpeg/ffprobe (Unicode-safe, no console windows)
   media.py                    folder scan, ffprobe parsing, recording date, thumbnails
   compat.py                   lossless compatibility analysis, container rules, re-encode target
