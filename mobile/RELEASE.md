@@ -6,7 +6,7 @@ Nothing is published yet. Publishing is the owner's decision; these are the step
 
 Signing is set up on the Windows PC:
 
-* Upload keystore: `C:\Users\Varlam\keys\lossless-studio\upload-keystore.jks`. Its passwords are in
+* Upload keystore: `%USERPROFILE%\keys\lossless-studio\upload-keystore.jks`. Its passwords are in
   `key.properties` next to it. **Back both files up somewhere safe** (a password manager, an
   encrypted drive). They are not in git and must never be.
 * `mobile/android/key.properties` (git-ignored) is a copy of that file; the Gradle build reads it.
