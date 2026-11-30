@@ -1,0 +1,254 @@
+import AVKit
+import Flutter
+import PhotosUI
+import UIKit
+import UniformTypeIdentifiers
+
+/// iOS bridge between the Flutter UI and the AVFoundation engine.
+/// Implements the same channels and methods as the Android engine (Engine.kt).
+public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPickerViewControllerDelegate,
+  UIDocumentPickerDelegate
+{
+  private let registrar: FlutterPluginRegistrar
+  private var sink: FlutterEventSink?
+  private var preview: Preview?
+  private var exporter: Exporter?
+  private var pendingPick: FlutterResult?
+  private let work = DispatchQueue(label: "lossless-studio.engine", qos: .userInitiated, attributes: .concurrent)
+
+  init(registrar: FlutterPluginRegistrar) {
+    self.registrar = registrar
+  }
+
+  public static func register(with registrar: FlutterPluginRegistrar) {
+    let instance = LsEnginePlugin(registrar: registrar)
+    let channel = FlutterMethodChannel(name: "lossless_studio/engine", binaryMessenger: registrar.messenger())
+    registrar.addMethodCallDelegate(instance, channel: channel)
+    FlutterEventChannel(name: "lossless_studio/events", binaryMessenger: registrar.messenger())
+      .setStreamHandler(instance)
+  }
+
+  public func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    sink = events
+    return nil
+  }
+
+  public func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    sink = nil
+    return nil
+  }
+
+  private func emit(_ event: [String: Any]) {
+    if Thread.isMainThread {
+      sink?(event)
+    } else {
+      DispatchQueue.main.async { self.sink?(event) }
+    }
+  }
+
+  /// Runs [job] off the main thread and answers on the main thread.
+  private func background(_ result: @escaping FlutterResult, _ job: @escaping () throws -> Any?) {
+    work.async {
+      do {
+        let value = try job()
+        DispatchQueue.main.async { result(value ?? NSNull()) }
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "engine", message: error.localizedDescription, details: nil))
+        }
+      }
+    }
+  }
+
+  private func previewPlayer() -> Preview {
+    if let p = preview { return p }
+    let p = Preview(textures: registrar.textures()) { [weak self] in self?.emit($0) }
+    preview = p
+    return p
+  }
+
+  public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    func str(_ k: String) -> String { args[k] as? String ?? "" }
+    func int(_ k: String, _ def: Int64 = 0) -> Int64 { (args[k] as? NSNumber)?.int64Value ?? def }
+
+    switch call.method {
+    case "pickMedia":
+      pendingPick?([])
+      pendingPick = result
+      var config = PHPickerConfiguration()
+      config.selectionLimit = 0
+      config.filter = .any(of: [.videos, .images])
+      config.preferredAssetRepresentationMode = .current  // never transcode: keep the original file
+      if #available(iOS 15.0, *) { config.selection = .ordered }
+      let picker = PHPickerViewController(configuration: config)
+      picker.delegate = self
+      Self.topViewController()?.present(picker, animated: true)
+
+    case "pickAudio":
+      pendingPick?([])
+      pendingPick = result
+      let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.audio], asCopy: true)
+      picker.delegate = self
+      picker.allowsMultipleSelection = false
+      Self.topViewController()?.present(picker, animated: true)
+
+    case "probe":
+      let uri = str("uri")
+      background(result) { try Media.probe(uri: uri, name: Media.url(uri).lastPathComponent) }
+
+    case "thumbnails":
+      let uri = str("uri")
+      let times = (args["timesMs"] as? [NSNumber] ?? []).map { $0.int64Value }
+      let w = Int(int("maxWidth", 160)), h = Int(int("maxHeight", 160))
+      background(result) { Media.thumbnails(uri: uri, timesMs: times, maxW: w, maxH: h) }
+
+    case "cleanupMedia":
+      let keep = Set(args["keep"] as? [String] ?? [])
+      background(result) {
+        Media.cleanup(keep: keep)
+        return nil
+      }
+
+    case "preview.texture":
+      result(previewPlayer().textureId)
+
+    case "preview.set":
+      do {
+        let spec = try ProjectSpec.parse(str("project"))
+        previewPlayer().setProject(
+          spec, width: Int(int("w", 1280)), height: Int(int("h", 720)),
+          positionMs: int("positionMs"), play: args["play"] as? Bool ?? false)
+        result(nil)
+      } catch {
+        result(FlutterError(code: "engine", message: error.localizedDescription, details: nil))
+      }
+
+    case "preview.play":
+      previewPlayer().play()
+      result(nil)
+
+    case "preview.pause":
+      previewPlayer().pause()
+      result(nil)
+
+    case "preview.seek":
+      previewPlayer().seek(int("ms")) { result(nil) }
+
+    case "preview.scrubbing":
+      result(nil)
+
+    case "plan":
+      let json = str("project")
+      background(result) {
+        let (mode, reason) = Planner.plan(try ProjectSpec.parse(json))
+        return ["mode": mode, "reason": reason]
+      }
+
+    case "export":
+      do {
+        let spec = try ProjectSpec.parse(str("project"))
+        exporter?.cancel()
+        preview?.pause()
+        let name = str("name").isEmpty ? "LosslessStudio.mp4" : str("name")
+        let e = Exporter(spec: spec, name: name) { [weak self] in self?.emit($0) }
+        exporter = e
+        e.start()
+        result(nil)
+      } catch {
+        result(FlutterError(code: "engine", message: error.localizedDescription, details: nil))
+      }
+
+    case "cancelExport":
+      exporter?.cancel()
+      exporter = nil
+      result(nil)
+
+    case "share":
+      guard let url = URL(string: str("uri")), let top = Self.topViewController() else {
+        result(nil)
+        return
+      }
+      let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+      sheet.popoverPresentationController?.sourceView = top.view
+      sheet.popoverPresentationController?.sourceRect = CGRect(
+        x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+      top.present(sheet, animated: true)
+      result(nil)
+
+    case "open":
+      guard let url = URL(string: str("uri")), let top = Self.topViewController() else {
+        result(nil)
+        return
+      }
+      let vc = AVPlayerViewController()
+      vc.player = AVPlayer(url: url)
+      top.present(vc, animated: true) { vc.player?.play() }
+      result(nil)
+
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  // MARK: Pickers
+
+  public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    guard let result = pendingPick else { return }
+    pendingPick = nil
+    if results.isEmpty {
+      result([])
+      return
+    }
+    let group = DispatchGroup()
+    let lock = NSLock()
+    var items = [Int: [String: Any]]()
+    var failures = 0
+    for (index, r) in results.enumerated() {
+      let provider = r.itemProvider
+      let isMovie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+      let type = isMovie ? UTType.movie.identifier : UTType.image.identifier
+      group.enter()
+      // The file only exists during this callback, so it is copied before returning.
+      provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+        defer { group.leave() }
+        guard let url, let info = try? Media.importFile(url, isImage: !isMovie, name: provider.suggestedName) else {
+          lock.lock(); failures += 1; lock.unlock()
+          return
+        }
+        lock.lock(); items[index] = info; lock.unlock()
+      }
+    }
+    group.notify(queue: .main) {
+      if items.isEmpty && failures > 0 {
+        result(FlutterError(code: "engine", message: "The selected items could not be opened", details: nil))
+      } else {
+        result(items.keys.sorted().compactMap { items[$0] })
+      }
+    }
+  }
+
+  public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let result = pendingPick else { return }
+    pendingPick = nil
+    guard let url = urls.first else {
+      result([])
+      return
+    }
+    background(result) { [try Media.importAudio(url)] }
+  }
+
+  public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    pendingPick?([])
+    pendingPick = nil
+  }
+
+  static func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let windows = scenes.flatMap { $0.windows }
+    var vc = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
+    while let presented = vc?.presentedViewController { vc = presented }
+    return vc
+  }
+}

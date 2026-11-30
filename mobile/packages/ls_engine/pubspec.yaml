@@ -1,0 +1,18 @@
+name: ls_engine
+description: "Lossless Studio native video engine for iOS (AVFoundation). Android's engine lives in the app (Media3)."
+version: 0.1.0
+publish_to: 'none'
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: LsEnginePlugin

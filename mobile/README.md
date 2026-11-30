@@ -1,0 +1,66 @@
+# Lossless Studio for Android and iPhone
+
+One Flutter app for both phones. The screens are shared Dart code (`lib/`). The video work is done
+natively on each platform, using the phone's own video system and hardware encoders:
+
+| | Android | iPhone |
+|---|---|---|
+| Engine | Media3 (Kotlin), `android/app/src/main/kotlin/.../` | AVFoundation (Swift), `packages/ls_engine/ios/` |
+| Preview | CompositionPlayer → Flutter texture | AVPlayer + custom compositor → Flutter texture |
+| Lossless export | Media3 transmux / trim optimization | `AVAssetExportPresetPassthrough` |
+| Re-encoded export | Media3 Transformer (H.264/HEVC) | `AVAssetExportSession` (HEVC/H.264 highest quality) |
+| Saved to | Gallery › Movies/Lossless Studio | Photos |
+
+Both engines implement the same channel API (`lossless_studio/engine`, `lossless_studio/events`)
+and read the same JSON edit description (`Project.spec()` in `lib/model.dart`).
+
+**Status:** Android has been tested end to end on the emulator. The iPhone engine is written but
+has **not been compiled or run yet**: that needs a Mac. Expect a few compile fixes on the first build.
+
+## Android
+
+Requirements: Flutter 3.50+, Android SDK 36, JDK 17.
+
+```
+cd mobile
+flutter run                       # on a connected phone or emulator
+flutter build apk --release       # installable APK
+flutter build appbundle           # .aab for Google Play
+```
+
+## iPhone
+
+You need a Mac with Xcode 26 or newer (Xcode only runs on macOS). On the Mac:
+
+```
+git clone https://github.com/purmarili/lossless-studio.git
+cd lossless-studio/mobile
+flutter pub get
+open ios/Runner.xcworkspace
+```
+
+1. In Xcode select **Runner › Signing & Capabilities** and choose your Team. A free Apple ID is
+   enough to run on your own iPhone; publishing needs the Apple Developer Program ($99/year).
+2. Connect the iPhone, enable **Developer Mode** on it (Settings › Privacy & Security), then:
+
+   ```
+   flutter run                    # debug on the phone
+   flutter build ipa              # release build for App Store Connect / TestFlight
+   ```
+
+The iOS simulator also works for most of the app (`flutter run` with a simulator open), but use a
+real iPhone to judge video playback and export speed.
+
+No Mac? A cloud build service can compile and sign it, for example Codemagic (free macOS build
+minutes each month) or GitHub Actions macOS runners.
+
+### Notes on the iPhone engine
+
+* Picked videos and photos are **copied** into the app (byte for byte, so no quality loss): iOS
+  only lends picked files for a moment. Copies no project uses are deleted after a day.
+* Photos become a 60-second still video at import, so they behave exactly like clips.
+* Lossless export: untouched clips from the same camera are joined with passthrough. Unlike
+  Android, a trimmed clip stays lossless too: AVFoundation keeps the keyframes and trims with an
+  edit list.
+* Re-encoded exports are drawn in 8-bit: HDR footage is converted to standard range when effects,
+  text or music force a re-encode. Lossless exports keep HDR and Dolby Vision untouched.

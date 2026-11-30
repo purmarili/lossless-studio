@@ -1,0 +1,194 @@
+@file:OptIn(UnstableApi::class)
+
+package io.github.purmarili.lossless_studio
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.media3.common.util.UnstableApi
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+
+/** The bridge between the Flutter UI and the native video engine. */
+class Engine(private val activity: FlutterFragmentActivity, flutterEngine: FlutterEngine) :
+    MethodChannel.MethodCallHandler {
+
+    private val ctx = activity.applicationContext
+    private val messenger = flutterEngine.dartExecutor.binaryMessenger
+    private val channel = MethodChannel(messenger, "lossless_studio/engine")
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newFixedThreadPool(3)
+    private var sink: EventChannel.EventSink? = null
+    private val preview = Preview(ctx, flutterEngine.renderer) { emit(it) }
+    private var exporter: Exporter? = null
+    private var pendingPick: MethodChannel.Result? = null
+
+    private val pickVisual: ActivityResultLauncher<PickVisualMediaRequest> =
+        activity.activityResultRegistry.register("ls_pick_visual", ActivityResultContracts.PickMultipleVisualMedia(100)) {
+            onPicked(it)
+        }
+    private val pickAudio: ActivityResultLauncher<Array<String>> =
+        activity.activityResultRegistry.register("ls_pick_audio", ActivityResultContracts.OpenDocument()) {
+            onPicked(listOfNotNull(it))
+        }
+
+    init {
+        channel.setMethodCallHandler(this)
+        EventChannel(messenger, "lossless_studio/events").setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                sink = events
+            }
+
+            override fun onCancel(arguments: Any?) {
+                sink = null
+            }
+        })
+    }
+
+    private fun emit(event: Map<String, Any?>) {
+        if (Looper.myLooper() == Looper.getMainLooper()) sink?.success(event) else main.post { sink?.success(event) }
+    }
+
+    /** Runs [work] off the main thread and answers on the main thread. */
+    private fun background(result: MethodChannel.Result, work: () -> Any?) {
+        io.execute {
+            try {
+                val v = work()
+                main.post { result.success(v) }
+            } catch (e: Exception) {
+                main.post { result.error("engine", e.message ?: e.toString(), null) }
+            }
+        }
+    }
+
+    private fun onPicked(uris: List<Uri>) {
+        val result = pendingPick ?: return
+        pendingPick = null
+        background(result) {
+            uris.mapNotNull { uri ->
+                try {
+                    ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Exception) {
+                    // Not every provider grants lasting access; the URI still works this session.
+                }
+                try { Media.probe(ctx, uri).toMap() } catch (_: Exception) { null }
+            }
+        }
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        try {
+            handle(call, result)
+        } catch (e: Exception) {
+            result.error("engine", e.message ?: e.toString(), null)
+        }
+    }
+
+    private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "pickMedia" -> {
+                pendingPick?.success(emptyList<Any>())
+                pendingPick = result
+                pickVisual.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+            "pickAudio" -> {
+                pendingPick?.success(emptyList<Any>())
+                pendingPick = result
+                pickAudio.launch(arrayOf("audio/*"))
+            }
+            "probe" -> {
+                val uri = Uri.parse(call.argument<String>("uri"))
+                background(result) { Media.probe(ctx, uri).toMap() }
+            }
+            "thumbnails" -> {
+                val uri = Uri.parse(call.argument<String>("uri"))
+                val image = call.argument<Boolean>("image") ?: false
+                val times = call.argument<List<Number>>("timesMs")!!.map { it.toLong() }
+                val w = call.argument<Int>("maxWidth") ?: 160
+                val h = call.argument<Int>("maxHeight") ?: 160
+                background(result) { Media.thumbnails(ctx, uri, image, times, w, h) }
+            }
+            "cleanupMedia" -> result.success(null)   // Android uses gallery URIs in place; no copies
+            "preview.texture" -> result.success(preview.textureId)
+            "preview.set" -> {
+                val spec = ProjectSpec.parse(call.argument<String>("project")!!)
+                preview.setProject(
+                    spec, call.argument<Int>("w")!!, call.argument<Int>("h")!!,
+                    (call.argument<Number>("positionMs") ?: 0).toLong(), call.argument<Boolean>("play") ?: false,
+                )
+                result.success(null)
+            }
+            "preview.play" -> { preview.play(); result.success(null) }
+            "preview.pause" -> { preview.pause(); result.success(null) }
+            "preview.seek" -> { preview.seek(call.argument<Number>("ms")!!.toLong()); result.success(null) }
+            "preview.scrubbing" -> { preview.setScrubbing(call.argument<Boolean>("on") ?: false); result.success(null) }
+            "plan" -> {
+                val spec = ProjectSpec.parse(call.argument<String>("project")!!)
+                background(result) {
+                    val p = Planner.plan(ctx, spec)
+                    mapOf("mode" to p.mode.name.lowercase(), "reason" to p.reason)
+                }
+            }
+            "export" -> {
+                val spec = ProjectSpec.parse(call.argument<String>("project")!!)
+                val name = call.argument<String>("name") ?: "LosslessStudio_${System.currentTimeMillis()}.mp4"
+                exporter?.cancel()
+                preview.pause()
+                exporter = Exporter(ctx, spec,
+                    onProgress = { emit(mapOf("type" to "exportProgress", "progress" to it)) },
+                    onDone = { file, how ->
+                        io.execute {
+                            try {
+                                val uri = Media.saveToGallery(ctx, file, name)
+                                file.delete()
+                                emit(mapOf("type" to "exportDone", "uri" to uri.toString(), "how" to how))
+                            } catch (e: Exception) {
+                                emit(mapOf("type" to "exportError", "message" to (e.message ?: e.toString())))
+                            }
+                        }
+                    },
+                    onError = { emit(mapOf("type" to "exportError", "message" to it)) },
+                ).also { it.start() }
+                result.success(null)
+            }
+            "cancelExport" -> {
+                exporter?.cancel()
+                exporter = null
+                result.success(null)
+            }
+            "share" -> {
+                val uri = Uri.parse(call.argument<String>("uri"))
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "video/mp4"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                activity.startActivity(Intent.createChooser(send, null))
+                result.success(null)
+            }
+            "open" -> {
+                val uri = Uri.parse(call.argument<String>("uri"))
+                activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    fun dispose() {
+        exporter?.cancel()
+        preview.release()
+        pickVisual.unregister()
+        pickAudio.unregister()
+        channel.setMethodCallHandler(null)
+        io.shutdown()
+    }
+}
