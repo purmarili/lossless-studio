@@ -126,6 +126,23 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                 background(result) { Media.thumbnails(ctx, uri, image, times, w, h) }
             }
             "cleanupMedia" -> result.success(null)
+            "captions.hasModel" -> result.success(Captions.hasModel(ctx, call.argument<String>("model") ?: "base"))
+            "captions.download" -> {
+                val model = call.argument<String>("model") ?: "base"
+                background(result) {
+                    Captions.download(ctx, model) { emit(mapOf("type" to "modelProgress", "progress" to it)) }
+                    true
+                }
+            }
+            "captions.run" -> {
+                val sources = org.json.JSONArray(call.argument<String>("sources")!!)
+                val model = call.argument<String>("model") ?: "base"
+                val language = call.argument<String>("language") ?: "auto"
+                background(result) {
+                    Captions.run(ctx, sources, model, language) { emit(mapOf("type" to "captionProgress", "progress" to it)) }
+                }
+            }
+            "captions.cancel" -> { if (Native.available) Native.cancel(); result.success(null) }
             "freezeFrame" -> {
                 val uri = Uri.parse(call.argument<String>("uri"))
                 val ms = call.argument<Number>("timeMs")!!.toLong()

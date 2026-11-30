@@ -15,6 +15,7 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
   private var exporter: Exporter?
   private var pendingPick: FlutterResult?
   private let recorder = VoiceRecorder()
+  private let captions = SpeechCaptions()
   private let work = DispatchQueue(label: "lossless-studio.engine", qos: .userInitiated, attributes: .concurrent)
 
   init(registrar: FlutterPluginRegistrar) {
@@ -110,6 +111,30 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
         Media.cleanup(keep: keep)
         return nil
       }
+
+    case "captions.hasModel", "captions.download":
+      result(true)  // iPhone uses the built-in speech recognizer: nothing to download
+
+    case "captions.run":
+      let json = str("sources"), language = str("language")
+      SpeechCaptions.authorize { [weak self] ok in
+        guard let self else { return }
+        guard ok else {
+          result(FlutterError(code: "engine", message: "Allow speech recognition in Settings › Lossless Studio.", details: nil))
+          return
+        }
+        self.background(result) {
+          let data = json.data(using: .utf8) ?? Data()
+          let sources = (try JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+          return try self.captions.run(sources: sources, language: language) { p in
+            self.emit(["type": "captionProgress", "progress": p])
+          }
+        }
+      }
+
+    case "captions.cancel":
+      captions.cancel()
+      result(nil)
 
     case "freezeFrame":
       let uri = str("uri"), t = int("timeMs")

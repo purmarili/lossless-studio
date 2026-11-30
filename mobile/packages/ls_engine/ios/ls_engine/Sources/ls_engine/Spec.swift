@@ -56,6 +56,7 @@ struct SegSpec {
   let blur: Double
   let sharpen: Double
   let vignette: Double
+  let denoise: Float
 
   var lengthMs: Int64 { image ? outMs - inMs : Int64(Double(outMs - inMs) / speed) }
   var endMs: Int64 { startMs + lengthMs }
@@ -106,6 +107,7 @@ struct AudioPiece {
 struct AudioSpec {
   let uri: String
   let pieces: [AudioPiece]
+  let denoise: Float
 }
 
 struct TextSpec {
@@ -153,7 +155,7 @@ struct ProjectSpec {
         brightness: d(m, "brightness"), contrast: d(m, "contrast"), saturation: d(m, "saturation"),
         warmth: d(m, "warmth"), rotate: Int(i(m, "rotate")), flip: b(m, "flip"), fill: b(m, "fill"),
         blurBackground: s(m, "bg") == "blur", blur: d(m, "blur"), sharpen: d(m, "sharpen"),
-        vignette: d(m, "vignette"))
+        vignette: d(m, "vignette"), denoise: Float(d(m, "denoise")))
     }
     return ProjectSpec(
       width: Int(i(o, "w")), height: Int(i(o, "h")), original: b(o, "original"), durationMs: i(o, "duration"),
@@ -180,7 +182,7 @@ struct ProjectSpec {
           uri: s(a, "uri"),
           pieces: (a["pieces"] as? [[String: Any]] ?? []).map {
             AudioPiece(startMs: i($0, "start"), inMs: i($0, "in"), outMs: i($0, "out"), gain: Curve.parse($0["gain"]))
-          })
+          }, denoise: Float(d(a, "denoise")))
       },
       texts: list("texts").map {
         TextSpec(

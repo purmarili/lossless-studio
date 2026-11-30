@@ -104,6 +104,7 @@ class Segment {
   bool flip = false;
   bool fill = false; // crop to fill the frame instead of bars
   double blur = 0, sharpen = 0, vignette = 0; // 0..1
+  double denoise = 0; // speech noise reduction 0..1
   int fadeInMs = 0, fadeOutMs = 0; // picture from / to black
   int audioFadeInMs = 0, audioFadeOutMs = 0;
   Zoom zoom = Zoom();
@@ -148,7 +149,7 @@ class Segment {
         'id': id, 'media': media.toJson(), 'in': inMs, 'out': outMs, 'speed': speed,
         'volume': volume, 'muted': muted, 'brightness': brightness, 'contrast': contrast,
         'saturation': saturation, 'warmth': warmth, 'look': look, 'rotate': rotate, 'flip': flip,
-        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette,
+        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette, 'denoise': denoise,
         'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'audioFadeIn': audioFadeInMs, 'audioFadeOut': audioFadeOutMs,
         'zoom': zoom.toJson(), 'transition': transition, 'transitionMs': transitionMs,
         'reversedFrom': reversedFrom,
@@ -170,6 +171,7 @@ class Segment {
     ..blur = _d(m['blur'])
     ..sharpen = _d(m['sharpen'])
     ..vignette = _d(m['vignette'])
+    ..denoise = _d(m['denoise'])
     ..fadeInMs = _i(m['fadeIn'])
     ..fadeOutMs = _i(m['fadeOut'])
     ..audioFadeInMs = _i(m['audioFadeIn'])
@@ -234,6 +236,7 @@ class AudioItem {
   int fadeInMs = 0, fadeOutMs = 0;
   bool loop;
   bool duck = false; // lower this (music) while a voice-over plays
+  double denoise = 0;
 
   AudioItem(this.media, {required this.kind, this.startMs = 0, String? id, int? inMs, int? outMs, double? volume, bool? loop})
       : id = id ?? newId(),
@@ -252,7 +255,7 @@ class AudioItem {
 
   Map<String, dynamic> toJson() => {
         'id': id, 'media': media.toJson(), 'kind': kind, 'start': startMs, 'in': inMs, 'out': outMs,
-        'volume': volume, 'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'loop': loop, 'duck': duck,
+        'volume': volume, 'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'loop': loop, 'duck': duck, 'denoise': denoise,
       };
 
   factory AudioItem.fromJson(Map m) => AudioItem(MediaInfo.fromMap(m['media'] as Map),
@@ -261,7 +264,8 @@ class AudioItem {
       volume: _d(m['volume'], 0.8), loop: m['loop'] == true)
     ..fadeInMs = _i(m['fadeIn'])
     ..fadeOutMs = _i(m['fadeOut'])
-    ..duck = m['duck'] == true;
+    ..duck = m['duck'] == true
+    ..denoise = _d(m['denoise']);
 }
 
 const textStyles = ['outline', 'plain', 'box', 'banner', 'neon'];
@@ -284,6 +288,7 @@ class TextItem {
   bool bold = true;
   String animIn = 'none', animOut = 'none';
   int animMs = 400;
+  bool isCaption = false; // made by auto captions (replaced when captions are made again)
 
   TextItem(this.text, {required this.startMs, required this.endMs, String? id}) : id = id ?? newId();
 
@@ -292,7 +297,7 @@ class TextItem {
   Map<String, dynamic> toJson() => {
         'id': id, 'text': text, 'start': startMs, 'end': endMs, 'x': x, 'y': y,
         'size': size, 'color': color, 'style': style, 'bold': bold,
-        'animIn': animIn, 'animOut': animOut, 'animMs': animMs,
+        'animIn': animIn, 'animOut': animOut, 'animMs': animMs, 'caption': isCaption,
       };
 
   factory TextItem.fromJson(Map m) => TextItem(m['text'] as String,
@@ -305,7 +310,8 @@ class TextItem {
     ..bold = m['bold'] != false
     ..animIn = (m['animIn'] as String?) ?? 'none'
     ..animOut = (m['animOut'] as String?) ?? 'none'
-    ..animMs = _i(m['animMs'], 400);
+    ..animMs = _i(m['animMs'], 400)
+    ..isCaption = m['caption'] == true;
 }
 
 /// How an animated text looks at [timeMs]: opacity, scale and offset (fractions of the frame).

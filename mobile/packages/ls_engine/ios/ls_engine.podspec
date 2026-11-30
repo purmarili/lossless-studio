@@ -13,7 +13,8 @@ Lossless Studio native video engine (iOS)
   s.license          = { :file => '../LICENSE' }
   s.author           = { 'Lossless Studio' => 'https://github.com/purmarili/lossless-studio' }
   s.source           = { :path => '.' }
-  s.source_files = 'ls_engine/Sources/ls_engine/**/*.swift'
+  s.source_files = 'ls_engine/Sources/ls_engine/**/*.swift', 'ls_engine/Sources/rnnoise/**/*.{c,h}'
+  s.public_header_files = 'ls_engine/Sources/rnnoise/include/rnnoise.h'
   s.dependency 'Flutter'
   s.platform = :ios, '15.0'
 

@@ -58,7 +58,7 @@ String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = co
       'start': start, 'layer': layer, 'speed': s.speed, 'volume': vol, 'muted': s.muted, 'gain': gain,
       'brightness': s.brightness, 'contrast': s.contrast, 'saturation': s.saturation, 'warmth': s.warmth,
       'rotate': s.rotate, 'flip': s.flip, 'fill': s.fill, 'bg': (!s.fill && p.background == 'blur') ? 'blur' : 'black',
-      'blur': s.blur, 'sharpen': s.sharpen, 'vignette': s.vignette,
+      'blur': s.blur, 'sharpen': s.sharpen, 'vignette': s.vignette, 'denoise': s.denoise,
     });
 
     if (s.fadeInMs > 0) blacks.add({'start': start, 'end': start + math.min(s.fadeInMs, s.lengthMs), 'from': 1.0, 'to': 0.0, 'white': false});
@@ -108,7 +108,7 @@ String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = co
       pieces.add({'start': at, 'in': a.inMs, 'out': a.inMs + len, 'gain': _curve(gainAt, edges, at, at + len)});
       if (!a.loop) break;
     }
-    audios.add({'uri': a.media.uri, 'media': a.media.durationMs, 'pieces': pieces});
+    audios.add({'uri': a.media.uri, 'media': a.media.durationMs, 'pieces': pieces, 'denoise': a.denoise});
   }
 
   return jsonEncode({

@@ -125,6 +125,8 @@ enum Composer {
         placed.append(PlacedSegment(spec: s, trackID: vTrack.trackID, transform: v.preferredTransform))
         total = CMTimeMaximum(total, vTrack.timeRange.end)
       }
+      let layerSegs = p.segments.filter { $0.layer == layer }
+      params.audioTapProcessor = NoiseTap.make(windows: layerSegs.map { (start: $0.startMs, end: $0.endMs, amount: $0.denoise) })
       mixParams.append(params)
     }
 
@@ -162,6 +164,9 @@ enum Composer {
         pad(track, to: ms(piece.startMs))
         try track.insertTimeRange(r, of: src, at: ms(piece.startMs))
         applyCurve(piece.gain, to: params)
+      }
+      if a.denoise > 0 {
+        params.audioTapProcessor = NoiseTap.make(windows: [(start: 0, end: Int64.max, amount: a.denoise)])
       }
       mixParams.append(params)
     }
@@ -223,6 +228,7 @@ enum Planner {
     }) {
       return enc("Volume changes")
     }
+    if p.segments.contains(where: { $0.denoise > 0 }) { return enc("Noise reduction changes the sound") }
     if p.segments.contains(where: { $0.hasLook || $0.hasEffects || $0.rotate % 360 != 0 }) {
       return enc("Colour, effects or rotation change the picture")
     }

@@ -118,6 +118,9 @@ Future<void> showVolumeSheet(EditorScreenState ed, Segment s) => _toolSheet(ed, 
         _slider(
             label: 'Fade out', value: s.audioFadeOutMs.toDouble(), min: 0, max: maxFade, format: _secs,
             onChanged: (v) => apply(() => s.audioFadeOutMs = (v / 100).round() * 100)),
+        _slider(
+            label: 'Reduce noise', value: s.denoise, min: 0, max: 1, format: (v) => v == 0 ? 'Off' : _pct(v),
+            onChanged: (v) => apply(() => s.denoise = (v * 10).round() / 10)),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Mute this clip'),
@@ -454,6 +457,9 @@ Future<void> showAudioSheet(EditorScreenState ed, AudioItem a) => _toolSheet(ed,
         _slider(
             label: 'Fade out', value: a.fadeOutMs.toDouble(), min: 0, max: maxFade, format: _secs,
             onChanged: (v) => apply(() => a.fadeOutMs = (v / 100).round() * 100)),
+        _slider(
+            label: 'Reduce noise', value: a.denoise, min: 0, max: 1, format: (v) => v == 0 ? 'Off' : _pct(v),
+            onChanged: (v) => apply(() => a.denoise = (v * 10).round() / 10)),
         if (!a.isVoice)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

@@ -12,3 +12,8 @@ method/event channel API as the Android engine in `mobile/android/.../Engine.kt`
 | `Preview.kt` CompositionPlayer  | `Preview.swift` (AVPlayer -> texture)     |
 | Transformer export              | `Exporter.swift` (AVAssetExportSession)   |
 | `Tools.kt` reverse / freeze / voice | `Tools.swift`                        |
+| `Captions.kt` (whisper.cpp, NDK)  | `SpeechCaptions.swift` (Apple Speech)   |
+| `DenoiseProcessor` (RNNoise)     | `NoiseTap.swift` (RNNoise via MTAudioProcessingTap) |
+
+`Sources/rnnoise` is RNNoise 0.1.1 (BSD), compiled by both the Swift package and the Android
+CMake build.

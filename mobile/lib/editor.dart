@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'captions.dart';
 import 'engine.dart';
 import 'main.dart' show surface, askText;
 import 'model.dart';
@@ -91,6 +92,8 @@ class EditorScreenState extends State<EditorScreen> {
       case 'proxyReady':
       case 'proxyFailed':
         if (_proxyProgress != null) setState(() => _proxyProgress = null);
+      case 'modelProgress':
+      case 'captionProgress':
       case 'reverseProgress':
         setState(() => busyProgress = (e['progress'] as num).toDouble());
     }
@@ -907,6 +910,7 @@ class EditorScreenState extends State<EditorScreen> {
       _Tool(Icons.add_photo_alternate_outlined, 'Add', addMedia),
       _Tool(Icons.title, 'Text', addText),
       _Tool(Icons.music_note_outlined, 'Audio', () => showAudioAddSheet(this)),
+      _Tool(Icons.closed_caption_outlined, 'Captions', () => showCaptionsSheet(this)),
       _Tool(Icons.picture_in_picture_alt, 'Overlay', addOverlay),
       _Tool(Icons.aspect_ratio, 'Canvas', () => showCanvasSheet(this)),
       _Tool(Icons.swap_horiz, 'Reorder', () => showReorderSheet(this)),

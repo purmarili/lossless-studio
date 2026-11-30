@@ -41,7 +41,7 @@ data class SegSpec(
     val startMs: Long, val layer: Int, val speed: Float, val volume: Float, val muted: Boolean, val gain: Curve,
     val brightness: Float, val contrast: Float, val saturation: Float, val warmth: Float,
     val rotate: Int, val flip: Boolean, val fill: Boolean, val blurBackground: Boolean,
-    val blur: Float, val sharpen: Float, val vignette: Float,
+    val blur: Float, val sharpen: Float, val vignette: Float, val denoise: Float = 0f,
 ) {
     val lengthMs: Long get() = if (image) outMs - inMs else ((outMs - inMs) / speed).toLong()
     val endMs: Long get() = startMs + lengthMs
@@ -66,7 +66,7 @@ data class OverlaySpec(
 }
 
 data class AudioPiece(val startMs: Long, val inMs: Long, val outMs: Long, val gain: Curve)
-data class AudioSpec(val uri: String, val mediaMs: Long, val pieces: List<AudioPiece>)
+data class AudioSpec(val uri: String, val mediaMs: Long, val pieces: List<AudioPiece>, val denoise: Float = 0f)
 
 data class TextSpec(
     val png: String, val startMs: Long, val endMs: Long, val x: Float, val y: Float, val widthFrac: Float,
@@ -95,7 +95,7 @@ data class ProjectSpec(
                     s.f("speed", 1.0), s.f("volume", 1.0), s.optBoolean("muted"), Curve.parse(s.optJSONArray("gain")),
                     s.f("brightness"), s.f("contrast"), s.f("saturation"), s.f("warmth"),
                     s.optInt("rotate"), s.optBoolean("flip"), s.optBoolean("fill"), s.optString("bg") == "blur",
-                    s.f("blur"), s.f("sharpen"), s.f("vignette"),
+                    s.f("blur"), s.f("sharpen"), s.f("vignette"), s.f("denoise"),
                 )
             }
             return ProjectSpec(
@@ -115,7 +115,7 @@ data class ProjectSpec(
                 o.optJSONArray("audios").map { a ->
                     AudioSpec(a.getString("uri"), a.optLong("media"), a.optJSONArray("pieces").map {
                         AudioPiece(it.getLong("start"), it.getLong("in"), it.getLong("out"), Curve.parse(it.optJSONArray("gain")))
-                    })
+                    }, a.f("denoise"))
                 },
                 o.optJSONArray("texts").map {
                     TextSpec(

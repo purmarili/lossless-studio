@@ -85,7 +85,9 @@ object Compositions {
         val video = lookEffects(s).toMutableList()
         video += FrameEffect(w, h, s.fill, s.blurBackground, s.sharpen.coerceIn(0f, 1f), s.vignette.coerceIn(0f, 1f))
         if (s.blur > 0f) video += GaussianBlur(1f + 24f * s.blur.coerceIn(0f, 1f))
-        val audio = listOf<AudioProcessor>(GainProcessor(s.startMs, if (s.image) 1f else s.speed, s.gain))
+        val audio = mutableListOf<AudioProcessor>()
+        if (s.denoise > 0f) audio += DenoiseProcessor(s.denoise.coerceIn(0f, 1f))
+        audio += GainProcessor(s.startMs, if (s.image) 1f else s.speed, s.gain)
         val b = EditedMediaItem.Builder(clipped(s.uri, s.image, s.inMs, s.outMs)).setEffects(Effects(audio, video))
         if (s.image) {
             b.setDurationUs((s.outMs - s.inMs) * 1000).setFrameRate(30)
@@ -148,7 +150,10 @@ object Compositions {
                 val item = EditedMediaItem.Builder(clipped(a.uri, false, pc.inMs, pc.outMs))
                     .setRemoveVideo(true)
                     .setDurationUs(maxOf(a.mediaMs, pc.outMs) * 1000)
-                    .setEffects(Effects(listOf<AudioProcessor>(GainProcessor(pc.startMs, 1f, pc.gain)), emptyList()))
+                    .setEffects(Effects(listOfNotNull<AudioProcessor>(
+                        if (a.denoise > 0f) DenoiseProcessor(a.denoise.coerceIn(0f, 1f)) else null,
+                        GainProcessor(pc.startMs, 1f, pc.gain),
+                    ), emptyList()))
                     .build()
                 pc.startMs to ((pc.outMs - pc.inMs) to item)
             }
@@ -212,6 +217,7 @@ object Planner {
         if (segs.any { it.gain.at(it.startMs.toDouble()) != 1f || it.gain.at(it.endMs - 1.0) != 1f || it.volume != 1f || it.muted }) {
             return enc("Volume changes")
         }
+        if (segs.any { it.denoise > 0f }) return enc("Noise reduction changes the sound")
         if (segs.any { it.hasLook || it.hasEffects || it.rotate % 360 != 0 }) return enc("Colour, effects or rotation change the picture")
         val infos = segs.map { it.uri }.distinct().associateWith {
             try { Media.probe(ctx, Uri.parse(it)) } catch (_: Exception) { null }

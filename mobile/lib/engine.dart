@@ -1,6 +1,7 @@
 // Bridge to the native video engine (Android: Media3, see android/.../Engine.kt).
 
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'model.dart';
@@ -43,6 +44,17 @@ class Engine {
   /// A backwards copy of [inMs, outMs] (picture only). Progress arrives as 'reverseProgress' events.
   static Future<MediaInfo> reverse(String uri, int inMs, int outMs) async =>
       MediaInfo.fromMap((await _m.invokeMethod<Map>('reverse', {'uri': uri, 'inMs': inMs, 'outMs': outMs}))!);
+
+  // Auto captions ---------------------------------------------------------------------------------
+  static Future<bool> captionModelReady(String model) async =>
+      (await _m.invokeMethod<bool>('captions.hasModel', {'model': model})) ?? false;
+  static Future<bool> downloadCaptionModel(String model) async =>
+      (await _m.invokeMethod<bool>('captions.download', {'model': model})) ?? false;
+
+  /// Returns JSON [{start, end, text}] on the output timeline.
+  static Future<String> transcribe(List<Map<String, dynamic>> sources, String model, String language) async =>
+      (await _m.invokeMethod<String>('captions.run', {'sources': jsonEncode(sources), 'model': model, 'language': language}))!;
+  static Future<void> cancelCaptions() => _m.invokeMethod('captions.cancel');
 
   // Voice-over ----------------------------------------------------------------------------------
   static Future<bool> voicePermission() async => (await _m.invokeMethod<bool>('voice.permission')) ?? false;

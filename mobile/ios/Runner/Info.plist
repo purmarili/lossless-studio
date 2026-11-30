@@ -6,6 +6,8 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Lossless Studio turns speech in your videos into captions.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Lossless Studio records voice-overs for your videos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
