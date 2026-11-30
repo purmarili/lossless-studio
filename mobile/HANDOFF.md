@@ -9,7 +9,10 @@ Read this first when picking the work up on another computer. The app itself is 
   engines are native: **Media3 (Kotlin)** on Android, **AVFoundation (Swift)** on iPhone
   (`packages/ls_engine/ios/`). Both read the same JSON edit description built by
   `buildSpec()` in `lib/spec.dart`.
-* **Android: feature-complete and tested on the emulator.**
+* **Android: feature-complete, tested on the emulator and on a real phone** (Galaxy S22, release
+  build: import, lossless export checked bit-exact, undo/redo, captions, re-encoded export with
+  30+ captions). Not yet tried on a real phone: 4K/HDR/HEVC camera footage, voice-over,
+  transitions, overlays, stabilization, 360°.
 * **iPhone: all features written and compiling** (cloud build, Xcode 26, device and simulator),
   **but never run.** Nothing in the "iPhone" column below has been tried on a phone yet.
 * Nothing has been published to Google Play or the App Store yet. Store accounts are still to be
@@ -82,6 +85,14 @@ install on your own iPhone over USB (it expires after 7 days). Pushing a workflo
 
 Compiling is not testing: playback, export, captions and the permission prompts still need a real
 iPhone (or at least a simulator on a Mac).
+
+Release steps, signing and store texts: [RELEASE.md](RELEASE.md), [store/listing.md](store/listing.md),
+[PRIVACY.md](PRIVACY.md).
+
+Known and not fixed: a clip's zoom and stabilization also move picture-in-picture layers and the
+neighbouring clip during a transition (EditGraph.kt, composition-level effects); reversed clips,
+freeze frames and voice recordings are never deleted from the app's storage on Android
+(cleanupMedia does nothing there); export does not release the preview's decoders first.
 
 ## Next steps (in order)
 

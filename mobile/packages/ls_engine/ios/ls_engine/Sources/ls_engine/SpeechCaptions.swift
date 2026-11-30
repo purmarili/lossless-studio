@@ -69,7 +69,11 @@ final class SpeechCaptions {
   private func recognize(_ url: URL, with recognizer: SFSpeechRecognizer) throws -> [SFTranscriptionSegment] {
     let request = SFSpeechURLRecognitionRequest(url: url)
     request.shouldReportPartialResults = false
-    if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+    // Never send the sound to Apple's servers: the app promises that nothing is uploaded.
+    guard recognizer.supportsOnDeviceRecognition else {
+      throw EngineError("This iPhone can't recognise this language on the device. Pick another language.")
+    }
+    request.requiresOnDeviceRecognition = true
     if #available(iOS 16.0, *) { request.addsPunctuation = true }
     let done = DispatchSemaphore(value: 0)
     let found = Box<[SFTranscriptionSegment]>([])
