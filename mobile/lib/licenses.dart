@@ -31,6 +31,13 @@ void showAbout(BuildContext context) {
           'Everything happens on this device. The app collects no data and needs no account.',
         ),
       ),
+      Padding(
+        padding: EdgeInsets.only(top: 12),
+        child: SelectableText(
+          'Privacy policy:\ngithub.com/purmarili/lossless-studio/blob/main/mobile/PRIVACY.md',
+          style: TextStyle(fontSize: 13, color: Colors.white70),
+        ),
+      ),
     ],
   );
 }
