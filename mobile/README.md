@@ -26,7 +26,7 @@ made in the background (Media3's multi-layer preview player is not reliable yet)
 previews live. On iPhone, AVPlayer plays every edit live.
 
 Both engines implement the same channel API (`lossless_studio/engine`, `lossless_studio/events`)
-and read the same JSON edit description (`Project.spec()` in `lib/model.dart`).
+and read the same JSON edit description (`buildSpec()` in `lib/spec.dart`).
 
 **Status:** Android has been tested end to end on the emulator. The iPhone engine is written but
 has **not been compiled or run yet**: that needs a Mac. Expect a few compile fixes on the first build.
