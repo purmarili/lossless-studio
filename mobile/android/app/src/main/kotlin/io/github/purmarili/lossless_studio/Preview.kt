@@ -250,6 +250,8 @@ class Preview(
 
     private fun cancelProxy() {
         proxyTransformer?.cancel()
+        // The half-written file would otherwise stay in the cache for good.
+        if (proxyTransformer != null) proxyKey?.let { File(File(ctx.cacheDir, "preview"), "$it.mp4").delete() }
         proxyTransformer = null
         proxyKey = null
     }

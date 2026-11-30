@@ -181,7 +181,9 @@ class VoiceRecorder(private val ctx: Context) {
     fun start() {
         cancel()
         val f = Generated.file(ctx, "voice", "m4a")
-        val r = MediaRecorder(ctx)
+        // MediaRecorder(Context) only exists from Android 12.
+        @Suppress("DEPRECATION")
+        val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
         r.setAudioSource(MediaRecorder.AudioSource.MIC)
         r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
         r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)

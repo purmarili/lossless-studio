@@ -94,7 +94,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _open(Project p) async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => EditorScreen(project: p)));
-    _reload();
+    await _reload();
+    // The editor saves once more when its closing animation ends; pick that up too.
+    await Future.delayed(const Duration(milliseconds: 700));
+    if (mounted) _reload();
   }
 
   Future<void> _projectMenu(Project p) async {

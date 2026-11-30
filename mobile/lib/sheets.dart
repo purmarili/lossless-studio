@@ -574,13 +574,15 @@ class _VoiceSheet extends StatefulWidget {
 
 class _VoiceSheetState extends State<_VoiceSheet> {
   bool _recording = false;
+  bool _finished = false; // closed through _stop (not the system Back button)
   int _startMs = 0;
   final _clock = Stopwatch();
   Timer? _tick;
 
   Future<void> _start() async {
     final ed = widget.ed;
-    _startMs = ed.position;
+    // At the end of the video, playing starts again from the beginning.
+    _startMs = ed.position >= ed.project.durationMs - 50 ? 0 : ed.position;
     try {
       await Engine.voiceStart();
     } catch (e) {
@@ -598,6 +600,7 @@ class _VoiceSheetState extends State<_VoiceSheet> {
 
   Future<void> _stop({bool keep = true}) async {
     final ed = widget.ed;
+    _finished = true;
     _tick?.cancel();
     _clock.stop();
     if (ed.playing) ed.togglePlay();
@@ -614,6 +617,13 @@ class _VoiceSheetState extends State<_VoiceSheet> {
   @override
   void dispose() {
     _tick?.cancel();
+    if (!_finished) {
+      // Closed with the system Back button: stop the microphone and give the sound back.
+      final ed = widget.ed;
+      if (_recording && ed.mounted && ed.playing) ed.togglePlay();
+      Engine.voiceCancel().catchError((_) {});
+      Engine.previewVolume(1).catchError((_) {});
+    }
     super.dispose();
   }
 

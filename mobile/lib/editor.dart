@@ -49,7 +49,7 @@ class EditorScreenState extends State<EditorScreen> {
   @override
   void initState() {
     super.initState();
-    _history.add(project.encode());
+    _history.add(project.content());
     _historyIndex = 0;
     _events = Engine.events.listen(_onEvent);
     Engine.previewTexture().then((id) {
@@ -179,7 +179,7 @@ class EditorScreenState extends State<EditorScreen> {
   /// Records the current state as an undo step, refreshes the preview and autosaves.
   void commit({bool preview = true}) {
     _clampItems();
-    final s = project.encode();
+    final s = project.content();
     if (_history[_historyIndex] != s) {
       _history.removeRange(_historyIndex + 1, _history.length);
       _history.add(s);
@@ -209,7 +209,7 @@ class EditorScreenState extends State<EditorScreen> {
     Store.save(project);
   }
 
-  bool get _dirty => _history[_historyIndex] != project.encode();
+  bool get _dirty => _history[_historyIndex] != project.content();
   bool get canUndo => _historyIndex > 0 || _dirty;
   bool get canRedo => _historyIndex < _history.length - 1;
 
@@ -360,7 +360,19 @@ class EditorScreenState extends State<EditorScreen> {
     final s = project.segments[i];
     final info = await runBusy('Freeze frame', () => Engine.freezeFrame(s.media.uri, s.srcAt(math.min(local, s.lengthMs - 1))));
     if (info == null || !mounted) return;
-    final freeze = Segment(info);
+    // The still shows the same picture as the clip it came from.
+    final freeze = Segment(info)
+      ..rotate = s.rotate
+      ..flip = s.flip
+      ..fill = s.fill
+      ..look = s.look
+      ..brightness = s.brightness
+      ..contrast = s.contrast
+      ..saturation = s.saturation
+      ..warmth = s.warmth
+      ..blur = s.blur
+      ..sharpen = s.sharpen
+      ..vignette = s.vignette;
     var at = i + 1;
     if (local > minClipMs && s.lengthMs - local > minClipMs) {
       split(); // splits clip i at the playhead
@@ -379,10 +391,14 @@ class EditorScreenState extends State<EditorScreen> {
     if (s == null || s.isImage) return;
     if (s.isReversed) {
       final r = s.reversedFrom!;
+      // The reversed file is the original range played backwards, so a part of it (after a
+      // trim or split) maps back to the mirrored part of the original.
+      final rin = (r['in'] as num).toInt(), rout = (r['out'] as num).toInt();
+      final a = (rout - s.outMs).clamp(rin, rout), b = (rout - s.inMs).clamp(rin, rout);
       s
         ..media = MediaInfo.fromMap(r['media'] as Map)
-        ..inMs = (r['in'] as num).toInt()
-        ..outMs = (r['out'] as num).toInt()
+        ..inMs = a
+        ..outMs = math.max(b, a + 1)
         ..reversedFrom = null;
       commit();
       toast('Clip plays forwards again');

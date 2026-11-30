@@ -498,6 +498,9 @@ class Project {
   }
 
   String encode() => jsonEncode(toJson());
+
+  /// The edit itself, without the "last saved" time: what undo steps store and compare.
+  String content() => jsonEncode(toJson()..remove('updated'));
   Project copy() => Project.fromJson(jsonDecode(encode()) as Map);
 }
 

@@ -72,7 +72,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
             try {
                 val v = work()
                 main.post { result.success(v) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {   // also OutOfMemoryError: report it instead of crashing
                 main.post { result.error("engine", e.message ?: e.toString(), null) }
             }
         }
@@ -96,7 +96,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         try {
             handle(call, result)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             result.error("engine", e.message ?: e.toString(), null)
         }
     }
@@ -201,6 +201,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                 val name = call.argument<String>("name") ?: "LosslessStudio_${System.currentTimeMillis()}.mp4"
                 exporter?.cancel()
                 preview.pause()
+                keepAwake(true)
                 exporter = Exporter(ctx, spec,
                     onProgress = { emit(mapOf("type" to "exportProgress", "progress" to it)) },
                     onDone = { file, how ->
@@ -208,17 +209,20 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                             try {
                                 val uri = Media.saveToGallery(ctx, file, name)
                                 file.delete()
+                                keepAwake(false)
                                 emit(mapOf("type" to "exportDone", "uri" to uri.toString(), "how" to how))
                             } catch (e: Exception) {
+                                keepAwake(false)
                                 emit(mapOf("type" to "exportError", "message" to (e.message ?: e.toString())))
                             }
                         }
                     },
-                    onError = { emit(mapOf("type" to "exportError", "message" to it)) },
+                    onError = { keepAwake(false); emit(mapOf("type" to "exportError", "message" to it)) },
                 ).also { it.start() }
                 result.success(null)
             }
             "cancelExport" -> {
+                keepAwake(false)
                 exporter?.cancel()
                 exporter = null
                 result.success(null)
@@ -240,6 +244,19 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
             }
             else -> result.notImplemented()
         }
+    }
+
+    /** The screen stays on while an export runs, so the phone does not fall asleep half-way. */
+    private fun keepAwake(on: Boolean) {
+        main.post {
+            val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            if (on) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+        }
+    }
+
+    /** The app went to the background: stop the preview's picture and sound. */
+    fun onBackground() {
+        preview.pause()
     }
 
     fun dispose() {

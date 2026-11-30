@@ -182,7 +182,8 @@ object Compositions {
                 overlays += TextOverlayEffect(bmp, t, t.widthFrac * w / bmp.width)
             }
         }
-        if (overlays.isNotEmpty()) whole += OverlayEffect(overlays)
+        // Media3 draws at most 15 overlays per OverlayEffect (a project with captions has many more).
+        overlays.chunked(15).forEach { whole += OverlayEffect(it) }
         if (whole.isNotEmpty()) b.setEffects(Effects(emptyList(), whole))
         return b.build()
     }

@@ -103,7 +103,9 @@ object Captions {
         ex.seekTo(inMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-        val mono = ArrayList<Float>(((outMs - inMs) * 16).toInt().coerceAtLeast(16))
+        // A plain FloatArray: boxed floats would need about five times the memory on long clips.
+        var mono = FloatArray(((outMs - inMs) * 16 + 1600).coerceIn(16_000L, 64_000_000L).toInt())
+        var count = 0
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var pos = 0.0          // output position in source samples, for resampling
@@ -145,7 +147,8 @@ object Captions {
                             while (resampleT <= t) {   // linear interpolation onto the 16 kHz grid
                                 val span = 1.0 / rate
                                 val k = ((resampleT - (t - span)) / span).toFloat().coerceIn(0f, 1f)
-                                mono.add(prev + (v - prev) * k)
+                                if (count == mono.size) mono = mono.copyOf(count * 2)
+                                mono[count++] = prev + (v - prev) * k
                                 resampleT += 1.0 / 16000
                             }
                         }
@@ -161,7 +164,7 @@ object Captions {
             codec.release()
             ex.release()
         }
-        return mono.toFloatArray()
+        return if (count == mono.size) mono else mono.copyOf(count)
     }
 
     /**

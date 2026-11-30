@@ -21,7 +21,11 @@ class Store {
     return d.path;
   }
 
+  // Saves run one after another: two at once would share the same temporary file.
+  static Future<void> _saving = Future.value();
+
   static Future<List<Project>> list() async {
+    await _saving;
     final d = await _dir();
     final out = <Project>[];
     await for (final f in d.list()) {
@@ -36,12 +40,19 @@ class Store {
     return out;
   }
 
-  static Future<void> save(Project p) async {
+  static Future<void> save(Project p) {
     p.updated = DateTime.now();
-    final d = await _dir();
-    final tmp = File('${d.path}/${p.id}.json.tmp');
-    await tmp.writeAsString(p.encode(), flush: true);
-    await tmp.rename('${d.path}/${p.id}.json');
+    final id = p.id, json = p.encode(); // the state as of this call
+    Future<void> write() async {
+      final d = await _dir();
+      final tmp = File('${d.path}/$id.json.tmp');
+      await tmp.writeAsString(json, flush: true);
+      await tmp.rename('${d.path}/$id.json');
+    }
+
+    final done = _saving.then((_) => write());
+    _saving = done.catchError((_) {});
+    return done;
   }
 
   static Future<void> delete(Project p) async {

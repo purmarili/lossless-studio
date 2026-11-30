@@ -16,6 +16,11 @@ List<List<num>> _curve(double Function(int t) gain, Iterable<int> times, int a, 
 /// 0..1 ramp: 0 before [from], 1 after [to].
 double _ramp(int t, int from, int to) => to <= from ? (t >= to ? 1 : 0) : ((t - from) / (to - from)).clamp(0.0, 1.0);
 
+/// Volume factor of a fade in over [fi] ms from [start] and a fade out over [fo] ms up to [end].
+/// No fade means full volume right up to the edge (a zero-length ramp must not count as a fade).
+double _fades(int t, int start, int end, int fi, int fo) =>
+    math.min(fi <= 0 ? 1.0 : _ramp(t, start, start + fi), fo <= 0 ? 1.0 : 1 - _ramp(t, end - fo, end));
+
 String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = const [], bool original = false}) {
   final segs = p.segments;
   final starts = p.starts();
@@ -50,7 +55,7 @@ String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = co
     // Sound: volume, clip fades, and a crossfade wherever a transition overlaps.
     final vol = s.muted ? 0.0 : s.volume;
     final fi = math.max(s.audioFadeInMs, tIn), fo = math.max(s.audioFadeOutMs, tOut);
-    final gain = _curve((t) => vol * math.min(_ramp(t, start, start + fi), 1 - _ramp(t, end - fo, end)),
+    final gain = _curve((t) => vol * _fades(t, start, end, fi, fo),
         [start + fi, end - fo], start, end);
 
     segments.add({
@@ -101,7 +106,7 @@ String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = co
     final piece = math.min(a.pieceMs, math.max(1, a.media.durationMs - a.inMs));
     final fi = a.fadeInMs, fo = a.fadeOutMs;
     double gainAt(int t) =>
-        a.volume * math.min(_ramp(t, a.startMs, a.startMs + fi), 1 - _ramp(t, end - fo, end)) * (a.duck ? duckAt(t) : 1);
+        a.volume * _fades(t, a.startMs, end, fi, fo) * (a.duck ? duckAt(t) : 1);
     final edges = [a.startMs + fi, end - fo, for (final (s, e) in voices) ...[s - 250, s, e, e + 250]];
     final pieces = <Map<String, dynamic>>[];
     for (var at = a.startMs; at < end; at += piece) {
