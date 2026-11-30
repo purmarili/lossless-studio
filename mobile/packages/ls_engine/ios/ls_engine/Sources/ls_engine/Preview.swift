@@ -59,7 +59,7 @@ final class Preview: NSObject, FlutterTexture {
     buildQueue.async { [weak self] in
       let built: BuiltEdit
       do {
-        built = try Composer.build(spec, renderSize: CGSize(width: width, height: height), overlays: [])
+        built = try Composer.build(spec, renderSize: CGSize(width: width, height: height), texts: [])
       } catch {
         DispatchQueue.main.async { self?.emit(["type": "error", "message": error.localizedDescription]) }
         return
@@ -115,6 +115,8 @@ final class Preview: NSObject, FlutterTexture {
   }
 
   func pause() { player.pause() }
+
+  func setVolume(_ v: Float) { player.volume = v }
 
   func seek(_ positionMs: Int64, done: @escaping () -> Void) {
     player.seek(to: ms(max(0, positionMs)), toleranceBefore: .zero, toleranceAfter: .zero) { _ in done() }

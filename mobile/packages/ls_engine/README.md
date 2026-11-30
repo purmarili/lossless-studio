@@ -11,3 +11,4 @@ method/event channel API as the Android engine in `mobile/android/.../Engine.kt`
 | Media3 effects + overlays       | `Compositor.swift` (Core Image)           |
 | `Preview.kt` CompositionPlayer  | `Preview.swift` (AVPlayer -> texture)     |
 | Transformer export              | `Exporter.swift` (AVAssetExportSession)   |
+| `Tools.kt` reverse / freeze / voice | `Tools.swift`                        |

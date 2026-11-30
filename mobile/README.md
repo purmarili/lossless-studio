@@ -11,6 +11,20 @@ natively on each platform, using the phone's own video system and hardware encod
 | Re-encoded export | Media3 Transformer (H.264/HEVC) | `AVAssetExportSession` (HEVC/H.264 highest quality) |
 | Saved to | Gallery › Movies/Lossless Studio | Photos |
 
+## Features
+
+Timeline with a fixed centre playhead, pinch zoom and trim handles; split, speed, volume and audio
+fades, looks and colour adjustments, fade from/to black, blur, sharpen, vignette, zoom / Ken Burns /
+crop, rotate, flip, fit / fill, freeze frame, reverse, duplicate, reorder; transitions between
+clips (dissolve, fade to black, flash, slides, zoom); text in five styles with in/out animations;
+picture-in-picture overlays (videos and photos); music and recorded voice-overs with fades and
+automatic ducking; frame shapes (9:16, 1:1, 16:9 …) with a black or blurred background; undo/redo
+and autosaved projects. Exports are lossless when nothing needs re-encoding.
+
+On Android, edits with transitions or overlays are previewed from a quick low-resolution render
+made in the background (Media3's multi-layer preview player is not reliable yet); everything else
+previews live. On iPhone, AVPlayer plays every edit live.
+
 Both engines implement the same channel API (`lossless_studio/engine`, `lossless_studio/events`)
 and read the same JSON edit description (`Project.spec()` in `lib/model.dart`).
 

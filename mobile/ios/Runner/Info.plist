@@ -6,6 +6,8 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Lossless Studio records voice-overs for your videos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lossless Studio saves your exported videos to Photos.</string>
 	<key>CFBundleDisplayName</key>

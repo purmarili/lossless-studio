@@ -61,9 +61,8 @@ final class Exporter {
 
   private func runEncode() {
     do {
-      let overlays = spec.texts.compactMap { TextOverlay($0) }
-      let built = try Composer.build(
-        spec, renderSize: CGSize(width: spec.width, height: spec.height), overlays: overlays)
+      let texts = spec.texts.compactMap { TextOverlay($0) }
+      let built = try Composer.build(spec, renderSize: CGSize(width: spec.width, height: spec.height), texts: texts)
       let hevc = spec.segments.contains { s in
         guard let info = try? Media.probe(uri: s.uri, name: "") else { return false }
         return (info["videoMime"] as? String)?.contains("hevc") == true || info["hdr"] as? Bool == true

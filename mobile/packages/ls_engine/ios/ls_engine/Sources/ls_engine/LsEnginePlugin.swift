@@ -14,6 +14,7 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
   private var preview: Preview?
   private var exporter: Exporter?
   private var pendingPick: FlutterResult?
+  private let recorder = VoiceRecorder()
   private let work = DispatchQueue(label: "lossless-studio.engine", qos: .userInitiated, attributes: .concurrent)
 
   init(registrar: FlutterPluginRegistrar) {
@@ -109,6 +110,46 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
         Media.cleanup(keep: keep)
         return nil
       }
+
+    case "freezeFrame":
+      let uri = str("uri"), t = int("timeMs")
+      background(result) { try FreezeFrame.capture(uri: uri, timeMs: t) }
+
+    case "reverse":
+      let uri = str("uri"), a = int("inMs"), b = int("outMs")
+      background(result) { [weak self] in
+        try Reverser.reverse(uri: uri, inMs: a, outMs: b) { p in self?.emit(["type": "reverseProgress", "progress": p]) }
+      }
+
+    case "voice.permission":
+      VoiceRecorder.requestPermission { result($0) }
+
+    case "voice.start":
+      do {
+        try recorder.start()
+        result(nil)
+      } catch {
+        result(FlutterError(code: "engine", message: error.localizedDescription, details: nil))
+      }
+
+    case "voice.stop":
+      do {
+        if let info = try recorder.stop() {
+          result(info)
+        } else {
+          result(nil)
+        }
+      } catch {
+        result(FlutterError(code: "engine", message: error.localizedDescription, details: nil))
+      }
+
+    case "voice.cancel":
+      recorder.cancel()
+      result(nil)
+
+    case "preview.volume":
+      previewPlayer().setVolume((args["volume"] as? NSNumber)?.floatValue ?? 1)
+      result(nil)
 
     case "preview.texture":
       result(previewPlayer().textureId)
