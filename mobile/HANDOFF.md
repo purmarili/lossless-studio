@@ -1,0 +1,108 @@
+# Lossless Studio mobile: where things stand (2026-11-30)
+
+Read this first when picking the work up on another computer. The app itself is described in
+[README.md](README.md); the desktop app lives in the repository root.
+
+## Summary
+
+* One Flutter app (`mobile/`) for Android and iPhone. Screens are shared Dart (`lib/`); the video
+  engines are native: **Media3 (Kotlin)** on Android, **AVFoundation (Swift)** on iPhone
+  (`packages/ls_engine/ios/`). Both read the same JSON edit description built by
+  `buildSpec()` in `lib/spec.dart`.
+* **Android: feature-complete and tested on the emulator.**
+* **iPhone: all features written, but never compiled.** That needs a Mac (or a cloud macOS
+  build). Expect some compile errors on the first build.
+* Nothing has been published to Google Play or the App Store yet. Store accounts are still to be
+  created.
+
+## Feature parity with the desktop app
+
+| Feature | Dart UI | Android | iPhone |
+|---|---|---|---|
+| Timeline, trim, split, speed, volume, reorder, duplicate, undo/redo, autosave | ✅ | ✅ tested | ✅ written |
+| Lossless export (stream copy when nothing needs re-encoding) | ✅ | ✅ tested (bit-exact video) | ✅ written (passthrough) |
+| Looks / colour, fades, blur, sharpen, vignette, zoom / Ken Burns / crop | ✅ | ✅ tested | ✅ written |
+| Rotate, flip, fit/fill, blurred background, frame shapes | ✅ | ✅ tested | ✅ written |
+| Transitions (dissolve, black, flash, slides, zoom) | ✅ | ✅ tested | ✅ written |
+| Text with styles and in/out animations | ✅ | ✅ tested | ✅ written |
+| Picture-in-picture overlays | ✅ | ✅ tested | ✅ written |
+| Music, voice-over recording, audio fades, ducking | ✅ | ✅ tested | ✅ written |
+| Freeze frame, reverse | ✅ | ✅ tested | ✅ written |
+| Auto captions | ✅ | ✅ tested (whisper.cpp, model downloaded on first use) | ✅ written (Apple Speech) |
+| Speech noise reduction (RNNoise) | ✅ | ✅ tested (noise floor −22 → −48 dB) | ✅ written (audio tap) |
+| Stabilization | ✅ | ✅ tested (analysis vs known shake: corr. 0.98, ~2 px error) | ✅ written |
+| 360° reframe (normal / wide / tiny planet) | ✅ | ✅ tested (matches FFmpeg `v360` output) | ✅ written (CIWarpKernel) |
+
+Not on mobile, on purpose:
+
+* **Raw Insta360 two-lens footage** (`.insv`, dual fisheye). Mobile takes stitched
+  (equirectangular, 2:1) 360° files only; export from the Insta360 app first.
+* **Keyframed 360° camera moves**: the 360° view is one fixed direction per clip. Split the clip
+  to change the direction.
+
+## Setting up the other PC
+
+### Android (Windows/macOS/Linux)
+
+1. Install Flutter **3.50** (stable), JDK 17, and Android Studio or the command-line SDK with:
+   * Android SDK Platform 36, build tools
+   * **NDK 28.2** and **CMake 3.22.1** (SDK Manager › SDK Tools)
+2. `git clone https://github.com/purmarili/lossless-studio.git`, then `cd lossless-studio/mobile`
+   and `flutter pub get`.
+3. Start an emulator (a Pixel image, API 34+). If video preview freezes, start the emulator
+   with `-gpu host`; the software GPU stalls Media3. Then `flutter run`.
+4. The first build downloads whisper.cpp v1.9.6 through CMake, so it needs internet. Caption models
+   (60 MB / 190 MB) download inside the app the first time captions are used.
+
+On the laptop the tools were in `~/dev` (flutter, android-sdk, jdk). Nothing in the repository
+depends on that location.
+
+### iPhone (needs a Mac)
+
+See the "iPhone" section of [README.md](README.md): open `ios/Runner.xcworkspace`, pick a signing
+team, then `flutter run` on a real iPhone. Things to check on the first build:
+
+* Swift compile errors in `packages/ls_engine/ios/ls_engine/Sources/ls_engine/*.swift`. The code has
+  only been reviewed by eye.
+* The `rnnoise` C target in `Package.swift` (and the podspec, if CocoaPods is used).
+* `Reframe360.swift` uses `CIWarpKernel(source:)`. It is deprecated but still works; it logs a
+  warning. If it fails at runtime, port the kernel to a Metal Core Image kernel.
+* Test these on a device: captions (the Speech permission prompt), voice-over (the microphone
+  prompt), saving to Photos, and lossless export of iPhone HEVC/Dolby Vision clips.
+
+## Next steps (in order)
+
+1. **Compile and test the iPhone version** on a Mac. Fix the build errors, then check every row
+   of the table above against Android.
+2. **Real-device Android test.** Use real phone footage (4K HEVC, HDR, 60 fps, portrait) and check
+   that exports play in the gallery. Measure export speed.
+3. **Store preparation**:
+   * Google Play: developer account ($25 one-time); upload key / keystore; `flutter build appbundle`;
+     privacy policy URL; content rating; data-safety form. The app collects no data.
+   * App Store: Apple Developer Program ($99/year); App Store Connect record; `flutter build ipa`;
+     TestFlight; privacy "nutrition label" (no data collected; microphone, speech and photos are
+     used on the device only).
+   * Both stores: screenshots, icon (check `assets/`), short and long descriptions, support URL.
+   * Licences: whisper.cpp (MIT), RNNoise (BSD), and Media3 (Apache 2.0) must be credited in an
+     in-app "Licences" page. Flutter's `showLicensePage` covers Dart packages; add the native ones.
+4. Optional polish: keyframed 360° direction, stabilization strength slider, preview drag to aim
+   360° clips, caption styles.
+
+## Ground rules from the owner
+
+* Ask before publishing releases or submitting to the stores.
+* Never modify the owner's real footage. Test with generated clips. FFmpeg is in the repo root's
+  `ffmpeg/` folder on Windows; `testsrc2` and `sine` sources work well.
+
+## Useful testing tricks (used on the laptop)
+
+* Drive the app from adb: `adb shell uiautomator dump` + `adb shell input tap x y`. Generated test
+  clips go in `/sdcard/Movies` (then send a media-scanner broadcast) so the photo picker shows them.
+* Exports land in `/sdcard/Movies/Lossless Studio/`. Pull them with
+  `adb exec-out cat "<path>" > file.mp4`. `adb shell cat` corrupts binary data.
+* Projects are JSON in the app's private folder:
+  `adb shell run-as io.github.purmarili.lossless_studio ls app_flutter/projects`.
+* In Git Bash, set `MSYS_NO_PATHCONV=1` before adb commands so `/sdcard/...` paths aren't rewritten.
+* 360° check: compare an exported frame with
+  `ffmpeg -i eq.mp4 -vf v360=input=e:output=flat:h_fov=100:v_fov=67.7:w=1280:h=720`.
+  The PSNR was about 40 dB.

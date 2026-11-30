@@ -18,7 +18,8 @@ fades, looks and colour adjustments, fade from/to black, blur, sharpen, vignette
 crop, rotate, flip, fit / fill, freeze frame, reverse, duplicate, reorder; transitions between
 clips (dissolve, fade to black, flash, slides, zoom); text in five styles with in/out animations;
 picture-in-picture overlays (videos and photos); music and recorded voice-overs with fades and
-automatic ducking; frame shapes (9:16, 1:1, 16:9 …) with a black or blurred background; undo/redo
+automatic ducking; automatic captions (on-device speech recognition); speech noise reduction;
+stabilization of shaky clips; 360° clips shown as a normal view, a fisheye look or a tiny planet; frame shapes (9:16, 1:1, 16:9 …) with a black or blurred background; undo/redo
 and autosaved projects. Exports are lossless when nothing needs re-encoding.
 
 On Android, edits with transitions or overlays are previewed from a quick low-resolution render
@@ -33,7 +34,9 @@ has **not been compiled or run yet**: that needs a Mac. Expect a few compile fix
 
 ## Android
 
-Requirements: Flutter 3.50+, Android SDK 36, JDK 17.
+Requirements: Flutter 3.50+, Android SDK 36, JDK 17, plus NDK 28.2 and CMake 3.22.1 (SDK Manager ›
+SDK Tools). The native part (whisper.cpp for captions, RNNoise) is built by Gradle; the first build
+downloads whisper.cpp, so it needs internet.
 
 ```
 cd mobile

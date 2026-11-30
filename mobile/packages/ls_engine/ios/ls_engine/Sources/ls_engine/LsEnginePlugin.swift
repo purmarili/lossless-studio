@@ -146,6 +146,12 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
         try Reverser.reverse(uri: uri, inMs: a, outMs: b) { p in self?.emit(["type": "reverseProgress", "progress": p]) }
       }
 
+    case "stabilize":
+      let uri = str("uri")
+      background(result) { [weak self] in
+        try Stabilizer.analyze(uri: uri) { p in self?.emit(["type": "stabProgress", "progress": p]) }
+      }
+
     case "voice.permission":
       VoiceRecorder.requestPermission { result($0) }
 

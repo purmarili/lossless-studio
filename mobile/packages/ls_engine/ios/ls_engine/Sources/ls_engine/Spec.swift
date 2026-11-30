@@ -57,11 +57,57 @@ struct SegSpec {
   let sharpen: Double
   let vignette: Double
   let denoise: Float
+  let stab: StabData?
+  let view360: View360Spec?
 
   var lengthMs: Int64 { image ? outMs - inMs : Int64(Double(outMs - inMs) / speed) }
   var endMs: Int64 { startMs + lengthMs }
   var hasLook: Bool { brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0 }
-  var hasEffects: Bool { flip || blur > 0 || sharpen > 0 || vignette > 0 || blurBackground }
+  var hasEffects: Bool { flip || blur > 0 || sharpen > 0 || vignette > 0 || blurBackground || stab != nil || view360 != nil }
+
+  /// Source time (ms) shown at output time [ms].
+  func sourceMs(_ ms: Double) -> Double { Double(inMs) + (ms - Double(startMs)) * (image ? 1 : speed) }
+}
+
+/// A 360° clip shown as a normal picture (see Reframe360). Angles in degrees.
+struct View360Spec {
+  let mode: String
+  let yaw, pitch, roll, fov: Double
+
+  static func parse(_ any: Any?) -> View360Spec? {
+    guard let m = any as? [String: Any] else { return nil }
+    func d(_ k: String, _ def: Double = 0) -> Double { (m[k] as? NSNumber)?.doubleValue ?? def }
+    return View360Spec(mode: m["mode"] as? String ?? "flat", yaw: d("yaw"), pitch: d("pitch"), roll: d("roll"), fov: d("fov", 100))
+  }
+}
+
+/// Shake correction for a clip: fractions of the frame at source times (see Stabilizer).
+struct StabData {
+  let zoom: Double
+  let t: [Int64]
+  let x: [Double]
+  let y: [Double]
+
+  func at(_ srcMs: Double) -> (Double, Double) {
+    guard !t.isEmpty else { return (0, 0) }
+    var lo = 0, hi = t.count - 1
+    while lo < hi {
+      let mid = (lo + hi + 1) / 2
+      if Double(t[mid]) <= srcMs { lo = mid } else { hi = mid - 1 }
+    }
+    if lo >= t.count - 1 || srcMs <= Double(t[0]) { return (x[lo], y[lo]) }
+    let k = min(1, max(0, (srcMs - Double(t[lo])) / Double(max(1, t[lo + 1] - t[lo]))))
+    return (x[lo] + (x[lo + 1] - x[lo]) * k, y[lo] + (y[lo + 1] - y[lo]) * k)
+  }
+
+  static func parse(_ any: Any?) -> StabData? {
+    guard let m = any as? [String: Any], let t = m["t"] as? [NSNumber], let x = m["x"] as? [NSNumber],
+      let y = m["y"] as? [NSNumber], t.count == x.count, t.count == y.count
+    else { return nil }
+    return StabData(
+      zoom: (m["zoom"] as? NSNumber)?.doubleValue ?? 1.1, t: t.map { $0.int64Value },
+      x: x.map { $0.doubleValue }, y: y.map { $0.doubleValue })
+  }
 }
 
 struct TransitionSpec {
@@ -155,7 +201,8 @@ struct ProjectSpec {
         brightness: d(m, "brightness"), contrast: d(m, "contrast"), saturation: d(m, "saturation"),
         warmth: d(m, "warmth"), rotate: Int(i(m, "rotate")), flip: b(m, "flip"), fill: b(m, "fill"),
         blurBackground: s(m, "bg") == "blur", blur: d(m, "blur"), sharpen: d(m, "sharpen"),
-        vignette: d(m, "vignette"), denoise: Float(d(m, "denoise")))
+        vignette: d(m, "vignette"), denoise: Float(d(m, "denoise")), stab: StabData.parse(m["stab"]),
+        view360: View360Spec.parse(m["view360"]))
     }
     return ProjectSpec(
       width: Int(i(o, "w")), height: Int(i(o, "h")), original: b(o, "original"), durationMs: i(o, "duration"),

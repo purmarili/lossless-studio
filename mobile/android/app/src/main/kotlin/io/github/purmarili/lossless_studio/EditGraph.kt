@@ -82,7 +82,9 @@ object Compositions {
     }
 
     private fun mainItem(s: SegSpec, w: Int, h: Int): EditedMediaItem {
-        val video = lookEffects(s).toMutableList()
+        val video = mutableListOf<Effect>()
+        s.view360?.let { video += View360Effect(it, w, h) }   // first: the rest sees a normal picture
+        video += lookEffects(s)
         video += FrameEffect(w, h, s.fill, s.blurBackground, s.sharpen.coerceIn(0f, 1f), s.vignette.coerceIn(0f, 1f))
         if (s.blur > 0f) video += GaussianBlur(1f + 24f * s.blur.coerceIn(0f, 1f))
         val audio = mutableListOf<AudioProcessor>()
@@ -169,6 +171,7 @@ object Compositions {
         }
 
         val whole = mutableListOf<Effect>()
+        if (p.segments.any { it.stab != null }) whole += StabTransform(p.segments.filter { it.stab != null })
         if (p.zooms.isNotEmpty()) whole += ZoomTransform(p.zooms)
         val overlays = mutableListOf<TextureOverlay>()
         if (p.blacks.any { !it.white }) overlays += FadeOverlay(p.blacks, white = false, width = w, height = h)

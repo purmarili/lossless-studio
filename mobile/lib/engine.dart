@@ -41,6 +41,10 @@ class Engine {
   static Future<MediaInfo> freezeFrame(String uri, int timeMs) async =>
       MediaInfo.fromMap((await _m.invokeMethod<Map>('freezeFrame', {'uri': uri, 'timeMs': timeMs}))!);
 
+  /// Shake analysis of a clip: {zoom, t[], x[], y[]}. Progress arrives as 'stabProgress' events.
+  static Future<Map<String, dynamic>> stabilize(String uri) async =>
+      (jsonDecode((await _m.invokeMethod<String>('stabilize', {'uri': uri}))!) as Map).cast<String, dynamic>();
+
   /// A backwards copy of [inMs, outMs] (picture only). Progress arrives as 'reverseProgress' events.
   static Future<MediaInfo> reverse(String uri, int inMs, int outMs) async =>
       MediaInfo.fromMap((await _m.invokeMethod<Map>('reverse', {'uri': uri, 'inMs': inMs, 'outMs': outMs}))!);

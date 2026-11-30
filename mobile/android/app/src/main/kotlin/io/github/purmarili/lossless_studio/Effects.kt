@@ -156,6 +156,101 @@ void main() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// 360° reframe: equirectangular picture -> a normal view (rectilinear), a fisheye look or a tiny
+// planet (stereographic, looking down), at the output size. Same maths as the iPhone engine.
+// ---------------------------------------------------------------------------------------------
+
+class View360Effect(val view: View360, val width: Int, val height: Int) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = View360Program(this, useHdr)
+}
+
+private class View360Program(private val e: View360Effect, useHdr: Boolean) :
+    BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+
+    private val program: GlProgram = try {
+        GlProgram(FrameProgram.VERTEX, FRAGMENT)
+    } catch (ex: GlUtil.GlException) {
+        throw VideoFrameProcessingException(ex)
+    }
+
+    init {
+        program.setBufferAttribute(
+            "aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+        )
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(e.width, e.height)
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            val v = e.view
+            val planet = v.mode == "planet"
+            val mode = when (v.mode) { "wide" -> 1f; "planet" -> 2f; else -> 0f }
+            val hfov = if (v.mode == "wide") minOf(170f, v.fov * 1.5f) else minOf(170f, v.fov)
+            program.use()
+            program.setSamplerTexIdUniform("uTex", inputTexId, 0)
+            program.setFloatUniform("uAspect", e.width.toFloat() / e.height)
+            program.setFloatUniform("uMode", mode)
+            program.setFloatUniform("uHalfFov", Math.toRadians(hfov / 2.0).toFloat())
+            program.setFloatUniform("uYaw", Math.toRadians(v.yaw.toDouble()).toFloat())
+            program.setFloatUniform("uPitch", Math.toRadians((if (planet) v.pitch - 90f else v.pitch).toDouble()).toFloat())
+            program.setFloatUniform("uRoll", Math.toRadians(v.roll.toDouble()).toFloat())
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (ex: GlUtil.GlException) {
+            throw VideoFrameProcessingException(ex, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        try { program.delete() } catch (_: GlUtil.GlException) {}
+    }
+
+    companion object {
+        const val FRAGMENT = """
+precision highp float;
+uniform sampler2D uTex;
+uniform float uAspect;
+uniform float uMode;     // 0 normal view, 1 fisheye look, 2 tiny planet
+uniform float uHalfFov;  // half the horizontal field of view (radians)
+uniform float uYaw;
+uniform float uPitch;
+uniform float uRoll;
+varying vec2 vTexCoord;
+const float PI = 3.14159265;
+
+void main() {
+  vec2 p = vTexCoord * 2.0 - 1.0;          // -1..1, y up
+  vec3 d;
+  if (uMode < 0.5) {
+    float k = tan(uHalfFov);
+    d = normalize(vec3(p.x * k, p.y * k / uAspect, 1.0));
+  } else {
+    vec2 q = uMode > 1.5 ? p * vec2(max(uAspect, 1.0), max(1.0 / uAspect, 1.0)) : vec2(p.x, p.y / uAspect);
+    float r = length(q);
+    // Fisheye: angle grows with the distance from the centre. Planet: stereographic, 300 degrees across.
+    float th = uMode > 1.5 ? 2.0 * atan(r * tan(radians(75.0))) : r * uHalfFov;
+    vec2 dir = r > 1e-6 ? q / r : vec2(0.0);
+    d = vec3(sin(th) * dir, cos(th));
+  }
+  // Tilt, then look up / down, then left / right.
+  float cr = cos(uRoll), sr = sin(uRoll);
+  d = vec3(d.x * cr - d.y * sr, d.x * sr + d.y * cr, d.z);
+  float cp = cos(uPitch), sp = sin(uPitch);
+  d = vec3(d.x, d.y * cp + d.z * sp, -d.y * sp + d.z * cp);
+  float cy = cos(uYaw), sy = sin(uYaw);
+  d = vec3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);
+  float lon = atan(d.x, d.z);
+  float lat = asin(clamp(d.y, -1.0, 1.0));
+  vec2 uv = vec2(fract(0.5 + lon / (2.0 * PI)), clamp(0.5 + lat / PI, 0.0, 1.0));
+  gl_FragColor = vec4(texture2D(uTex, uv).rgb, 1.0);
+}
+"""
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Audio: gain from a curve on the output timeline (volume, fades, crossfades, ducking).
 // ---------------------------------------------------------------------------------------------
 
@@ -214,6 +309,22 @@ class ZoomTransform(private val zooms: List<ZoomSpec>) : MatrixTransformation {
         return Matrix().apply {
             postScale(s, s)
             postTranslate(-x * (s - 1), y * (s - 1))   // normalised device coordinates (y up)
+        }
+    }
+}
+
+/** Shake correction for stabilized clips, on the output timeline. */
+class StabTransform(private val segments: List<SegSpec>) : MatrixTransformation {
+    override fun getMatrix(presentationTimeUs: Long): Matrix {
+        val ms = presentationTimeUs / 1000.0
+        val s = segments.firstOrNull { ms >= it.startMs && ms < it.endMs } ?: return Matrix()
+        val stab = s.stab ?: return Matrix()
+        val src = s.inMs + (ms - s.startMs) * (if (s.image) 1f else s.speed)
+        val (cx, cy) = stab.at(src)
+        val z = stab.zoom
+        return Matrix().apply {
+            postScale(z, z)
+            postTranslate(2 * cx * z, -2 * cy * z)   // normalised device coordinates (y up)
         }
     }
 }

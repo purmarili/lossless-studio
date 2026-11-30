@@ -201,11 +201,33 @@ Future<void> showEffectsSheet(EditorScreenState ed, Segment s) => _toolSheet(ed,
         _slider(
             label: 'Vignette', value: s.vignette, min: 0, max: 1, format: _pct,
             onChanged: (v) => apply(() => s.vignette = (v * 20).round() / 20)),
+        if (!s.isImage)
+          SwitchListTile(
+            key: const Key('stabilize'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Stabilize'),
+            subtitle: const Text('Smooths out shaky footage (crops the edges slightly)'),
+            value: s.stab != null,
+            onChanged: (on) async {
+              if (!on) {
+                apply(() => s.stab = null);
+                return;
+              }
+              Navigator.of(ed.context).pop();
+              final data = await ed.runBusy('Stabilizing', () => Engine.stabilize(s.media.uri));
+              if (data != null) {
+                s.stab = data;
+                ed.commit();
+                ed.toast('Stabilized');
+              }
+            },
+          ),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
             onPressed: () => apply(() {
               s
+                ..stab = null
                 ..fadeInMs = 0
                 ..fadeOutMs = 0
                 ..blur = 0
@@ -270,6 +292,39 @@ Future<void> showZoomSheet(EditorScreenState ed, Segment s) => _toolSheet(ed, 'Z
         }),
         const Text('Same start and end = a crop. Different = a slow zoom or pan.',
             style: TextStyle(color: Colors.white54, fontSize: 12)),
+      ]);
+    });
+
+/// 360° clips: where to look, how wide, or a tiny planet.
+Future<void> showView360Sheet(EditorScreenState ed, Segment s) => _toolSheet(ed, '360° view', (set) {
+      void apply(VoidCallback f) {
+        f();
+        set(() {});
+        ed.live();
+      }
+
+      final v = s.view360;
+      String deg(double x) => '${x.round()}°';
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SwitchListTile(
+          key: const Key('view360'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Show as a normal video'),
+          subtitle: const Text('Choose where to look in the 360° picture'),
+          value: v != null,
+          onChanged: (on) => apply(() => s.view360 = on ? View360() : null),
+        ),
+        if (v != null) ...[
+          _chips(view360Modes, v.mode, (k) => apply(() => v.mode = k)),
+          const SizedBox(height: 8),
+          _slider(label: 'Left / right', value: v.yaw, min: -180, max: 180, format: deg, onChanged: (x) => apply(() => v.yaw = x.roundToDouble())),
+          _slider(label: 'Up / down', value: v.pitch, min: -90, max: 90, format: deg, onChanged: (x) => apply(() => v.pitch = x.roundToDouble())),
+          _slider(label: 'Tilt', value: v.roll, min: -180, max: 180, format: deg, onChanged: (x) => apply(() => v.roll = x.roundToDouble())),
+          if (v.mode != 'planet')
+            _slider(label: 'Field of view', value: v.fov, min: 40, max: 140, format: deg, onChanged: (x) => apply(() => v.fov = x.roundToDouble())),
+          const Text('Stitched 360° files (equirectangular) only. Export raw two-lens footage from the camera app first.',
+              style: TextStyle(color: Colors.white54, fontSize: 12)),
+        ],
       ]);
     });
 

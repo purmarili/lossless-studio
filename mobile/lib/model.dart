@@ -70,6 +70,20 @@ class Zoom {
       s0: _d(m['s0'], 1), x0: _d(m['x0']), y0: _d(m['y0']), s1: _d(m['s1'], 1), x1: _d(m['x1']), y1: _d(m['y1']));
 }
 
+/// How a 360° (equirectangular) clip becomes a normal picture, like the desktop app's reframe:
+/// where to look (yaw left/right, pitch up/down, roll tilt), how wide, or a tiny planet.
+class View360 {
+  String mode; // flat | wide | planet
+  double yaw, pitch, roll, fov; // degrees
+  View360({this.mode = 'flat', this.yaw = 0, this.pitch = 0, this.roll = 0, this.fov = 100});
+  Map<String, dynamic> toJson() => {'mode': mode, 'yaw': yaw, 'pitch': pitch, 'roll': roll, 'fov': fov};
+  factory View360.fromJson(Map m) => View360(
+      mode: (m['mode'] as String?) ?? 'flat', yaw: _d(m['yaw']), pitch: _d(m['pitch']), roll: _d(m['roll']),
+      fov: _d(m['fov'], 100));
+}
+
+const view360Modes = <String, String>{'flat': 'Normal view', 'wide': 'Wide (fisheye look)', 'planet': 'Tiny planet'};
+
 const transitionNames = <String, String>{
   'none': 'None', 'crossfade': 'Dissolve', 'black': 'Fade to black', 'white': 'Flash',
   'slideLeft': 'Slide left', 'slideRight': 'Slide right', 'slideUp': 'Slide up', 'zoom': 'Zoom',
@@ -105,6 +119,8 @@ class Segment {
   bool fill = false; // crop to fill the frame instead of bars
   double blur = 0, sharpen = 0, vignette = 0; // 0..1
   double denoise = 0; // speech noise reduction 0..1
+  Map<String, dynamic>? stab; // shake correction from Engine.stabilize ({zoom, t, x, y})
+  View360? view360; // set when a 360° clip is shown as a normal picture
   int fadeInMs = 0, fadeOutMs = 0; // picture from / to black
   int audioFadeInMs = 0, audioFadeOutMs = 0;
   Zoom zoom = Zoom();
@@ -123,13 +139,27 @@ class Segment {
   int get maxOutMs => isImage ? 60000 : media.durationMs;
   bool get hasLook => brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0;
   bool get hasEffects =>
-      flip || blur > 0 || sharpen > 0 || vignette > 0 || fadeInMs > 0 || fadeOutMs > 0 || !zoom.isNone;
+      flip || blur > 0 || sharpen > 0 || vignette > 0 || fadeInMs > 0 || fadeOutMs > 0 || !zoom.isNone || stab != null || view360 != null;
+
+  /// A 360° clip (equirectangular: twice as wide as it is high).
+  bool get is360 => !isImage && media.height > 0 && (media.width / media.height - 2).abs() < 0.02;
 
   /// Source time for a time inside this segment (0..lengthMs).
   int srcAt(int localMs) => isImage ? inMs + localMs : inMs + (localMs * speed).round();
 
   /// Display size after the clip's own rotation.
   (int, int) get displaySize {
+    final v = view360;
+    if (v != null) {
+      // About the detail the camera really has, at most 4K (as the desktop app).
+      final lens = math.max(media.width, media.height) / 4;
+      if (v.mode == 'planet') {
+        final sz = lens.clamp(720, 2160).round() ~/ 2 * 2;
+        return (sz, sz);
+      }
+      final h = (lens * 0.75).clamp(720, 2160).round() ~/ 2 * 2;
+      return ((h * 16 / 9).round() ~/ 2 * 2, h);
+    }
     final swap = rotate % 180 != 0;
     return swap ? (media.height, media.width) : (media.width, media.height);
   }
@@ -149,8 +179,8 @@ class Segment {
         'id': id, 'media': media.toJson(), 'in': inMs, 'out': outMs, 'speed': speed,
         'volume': volume, 'muted': muted, 'brightness': brightness, 'contrast': contrast,
         'saturation': saturation, 'warmth': warmth, 'look': look, 'rotate': rotate, 'flip': flip,
-        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette, 'denoise': denoise,
-        'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'audioFadeIn': audioFadeInMs, 'audioFadeOut': audioFadeOutMs,
+        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette, 'denoise': denoise, 'stab': stab,
+        'view360': view360?.toJson(), 'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'audioFadeIn': audioFadeInMs, 'audioFadeOut': audioFadeOutMs,
         'zoom': zoom.toJson(), 'transition': transition, 'transitionMs': transitionMs,
         'reversedFrom': reversedFrom,
       };
@@ -172,6 +202,8 @@ class Segment {
     ..sharpen = _d(m['sharpen'])
     ..vignette = _d(m['vignette'])
     ..denoise = _d(m['denoise'])
+    ..stab = (m['stab'] as Map?)?.cast<String, dynamic>()
+    ..view360 = m['view360'] is Map ? View360.fromJson(m['view360'] as Map) : null
     ..fadeInMs = _i(m['fadeIn'])
     ..fadeOutMs = _i(m['fadeOut'])
     ..audioFadeInMs = _i(m['audioFadeIn'])

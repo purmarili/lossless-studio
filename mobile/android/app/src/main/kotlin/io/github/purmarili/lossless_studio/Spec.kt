@@ -41,12 +41,47 @@ data class SegSpec(
     val startMs: Long, val layer: Int, val speed: Float, val volume: Float, val muted: Boolean, val gain: Curve,
     val brightness: Float, val contrast: Float, val saturation: Float, val warmth: Float,
     val rotate: Int, val flip: Boolean, val fill: Boolean, val blurBackground: Boolean,
-    val blur: Float, val sharpen: Float, val vignette: Float, val denoise: Float = 0f,
+    val blur: Float, val sharpen: Float, val vignette: Float, val denoise: Float = 0f, val stab: StabData? = null,
+    val view360: View360? = null,
 ) {
     val lengthMs: Long get() = if (image) outMs - inMs else ((outMs - inMs) / speed).toLong()
     val endMs: Long get() = startMs + lengthMs
     val hasLook: Boolean get() = brightness != 0f || contrast != 0f || saturation != 0f || warmth != 0f
-    val hasEffects: Boolean get() = flip || blur > 0f || sharpen > 0f || vignette > 0f || blurBackground
+    val hasEffects: Boolean get() = flip || blur > 0f || sharpen > 0f || vignette > 0f || blurBackground || stab != null || view360 != null
+}
+
+/** A 360° clip shown as a normal picture (see View360Effect). Angles in degrees. */
+class View360(val mode: String, val yaw: Float, val pitch: Float, val roll: Float, val fov: Float) {
+    companion object {
+        fun parse(o: org.json.JSONObject?): View360? = o?.let {
+            View360(it.optString("mode", "flat"), it.optDouble("yaw").toFloat(), it.optDouble("pitch").toFloat(),
+                it.optDouble("roll").toFloat(), it.optDouble("fov", 100.0).toFloat())
+        }
+    }
+}
+
+/** Shake correction for a clip: fractions of the frame at source times (see Stabilizer). */
+class StabData(val zoom: Float, private val t: LongArray, private val x: FloatArray, private val y: FloatArray) {
+    fun at(srcMs: Double): Pair<Float, Float> {
+        if (t.isEmpty()) return 0f to 0f
+        var lo = 0
+        var hi = t.size - 1
+        while (lo < hi) { val mid = (lo + hi + 1) / 2; if (t[mid] <= srcMs) lo = mid else hi = mid - 1 }
+        if (lo >= t.size - 1 || srcMs <= t[0]) return x[lo] to y[lo]
+        val k = ((srcMs - t[lo]) / (t[lo + 1] - t[lo]).coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
+        return (x[lo] + (x[lo + 1] - x[lo]) * k) to (y[lo] + (y[lo + 1] - y[lo]) * k)
+    }
+
+    companion object {
+        fun parse(o: org.json.JSONObject?): StabData? {
+            if (o == null) return null
+            val t = o.getJSONArray("t")
+            val x = o.getJSONArray("x")
+            val y = o.getJSONArray("y")
+            return StabData(o.optDouble("zoom", 1.1).toFloat(), LongArray(t.length()) { t.getLong(it) },
+                FloatArray(x.length()) { x.getDouble(it).toFloat() }, FloatArray(y.length()) { y.getDouble(it).toFloat() })
+        }
+    }
 }
 
 data class Window(val startMs: Long, val endMs: Long) {
@@ -95,7 +130,8 @@ data class ProjectSpec(
                     s.f("speed", 1.0), s.f("volume", 1.0), s.optBoolean("muted"), Curve.parse(s.optJSONArray("gain")),
                     s.f("brightness"), s.f("contrast"), s.f("saturation"), s.f("warmth"),
                     s.optInt("rotate"), s.optBoolean("flip"), s.optBoolean("fill"), s.optString("bg") == "blur",
-                    s.f("blur"), s.f("sharpen"), s.f("vignette"), s.f("denoise"),
+                    s.f("blur"), s.f("sharpen"), s.f("vignette"), s.f("denoise"), StabData.parse(s.optJSONObject("stab")),
+                    View360.parse(s.optJSONObject("view360")),
                 )
             }
             return ProjectSpec(

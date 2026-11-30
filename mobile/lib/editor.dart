@@ -93,6 +93,7 @@ class EditorScreenState extends State<EditorScreen> {
       case 'proxyFailed':
         if (_proxyProgress != null) setState(() => _proxyProgress = null);
       case 'modelProgress':
+      case 'stabProgress':
       case 'captionProgress':
       case 'reverseProgress':
         setState(() => busyProgress = (e['progress'] as num).toDouble());
@@ -846,6 +847,7 @@ class EditorScreenState extends State<EditorScreen> {
         _Tool(Icons.tune, 'Adjust', () => showAdjustSheet(this, seg)),
         _Tool(Icons.auto_fix_high, 'Effects', () => showEffectsSheet(this, seg)),
         _Tool(Icons.crop, 'Zoom', () => showZoomSheet(this, seg)),
+        if (seg.is360 || seg.view360 != null) _Tool(Icons.threesixty, '360° view', () => showView360Sheet(this, seg)),
         if (i < project.segments.length - 1) _Tool(Icons.auto_awesome_motion, 'Transition', () => showTransitionSheet(this, i)),
         _Tool(Icons.rotate_right, 'Rotate', () {
           seg.rotate = (seg.rotate + 90) % 360;

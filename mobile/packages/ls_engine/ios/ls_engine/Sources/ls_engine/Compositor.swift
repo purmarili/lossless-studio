@@ -69,7 +69,7 @@ final class LSCompositor: NSObject, AVVideoCompositing {
         guard let seg = scene.segments.first(where: { $0.spec.layer == layer && t >= Double($0.spec.startMs) && t < Double($0.spec.endMs) }),
           let src = request.sourceFrame(byTrackID: seg.trackID)
         else { continue }
-        var clip = Self.clip(CIImage(cvPixelBuffer: src), seg, size)
+        var clip = Self.clip(CIImage(cvPixelBuffer: src), seg, size, t)
         var alpha = 1.0
         if layer == 0, let tr = scene.transitions.first(where: { $0.window.contains(t) }) {
           (clip, alpha) = Self.transition(clip, tr, t, size)
@@ -139,12 +139,24 @@ final class LSCompositor: NSObject, AVVideoCompositing {
   }
 
   /// A main-track clip drawn into the frame (rotation, flip, colour, fit/fill, effects).
-  static func clip(_ src: CIImage, _ seg: PlacedSegment, _ size: CGSize) -> CIImage {
+  static func clip(_ src: CIImage, _ seg: PlacedSegment, _ size: CGSize, _ t: Double) -> CIImage {
     let s = seg.spec
-    var img = orient(src, transform: seg.transform, extra: s.rotate, flip: s.flip)
+    var img = orient(src, transform: seg.transform, extra: 0, flip: false)
+    if let v = s.view360 { img = Reframe360.apply(img, v, size) }  // first: the rest sees a normal picture
+    if s.rotate != 0 || s.flip { img = orient(img, transform: .identity, extra: s.rotate, flip: s.flip) }
     img = adjust(img, s)
     let frame = CGRect(origin: .zero, size: size)
     var out = place(img, in: size, fill: s.fill)
+    if let stab = s.stab {
+      // Zoom in a little and move the picture back onto its smooth path (y is up in Core Image).
+      let (cx, cy) = stab.at(s.sourceMs(t))
+      let z = stab.zoom
+      let mx = size.width / 2, my = size.height / 2
+      out = out.transformed(by: CGAffineTransform(translationX: -mx, y: -my)
+        .concatenating(CGAffineTransform(scaleX: z, y: z))
+        .concatenating(CGAffineTransform(translationX: mx + cx * z * size.width, y: my - cy * z * size.height)))
+        .cropped(to: frame)
+    }
     if s.sharpen > 0 {
       out = CIFilter(name: "CISharpenLuminance", parameters: [kCIInputImageKey: out, "inputSharpness": s.sharpen * 1.5])?
         .outputImage ?? out

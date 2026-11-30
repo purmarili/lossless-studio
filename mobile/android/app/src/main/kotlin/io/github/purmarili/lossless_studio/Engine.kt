@@ -143,6 +143,12 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                 }
             }
             "captions.cancel" -> { if (Native.available) Native.cancel(); result.success(null) }
+            "stabilize" -> {
+                val uri = Uri.parse(call.argument<String>("uri"))
+                background(result) {
+                    Stabilizer.analyze(ctx, uri) { emit(mapOf("type" to "stabProgress", "progress" to it)) }.toString()
+                }
+            }
             "freezeFrame" -> {
                 val uri = Uri.parse(call.argument<String>("uri"))
                 val ms = call.argument<Number>("timeMs")!!.toLong()
