@@ -49,12 +49,12 @@ enum Stabilizer {
       if let p = prev { (mx, my) = motion(p, small, w, h) }
       // Coded orientation -> display orientation, as fractions of the frame.
       let fx = mx / Float(w), fy = my / Float(h)
-      let (dx, dy): (Float, Float)
+      var dx = fx, dy = fy
       switch rotation {
-      case 90: (dx, dy) = (-fy, fx)
-      case 180: (dx, dy) = (-fx, -fy)
-      case 270: (dx, dy) = (fy, -fx)
-      default: (dx, dy) = (fx, fy)
+      case 90: dx = -fy; dy = fx
+      case 180: dx = -fx; dy = -fy
+      case 270: dx = fy; dy = -fx
+      default: break
       }
       times.append(toMs(pts))
       dxs.append(dx)

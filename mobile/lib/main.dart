@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'editor.dart';
 import 'engine.dart';
+import 'licenses.dart';
 import 'model.dart';
 import 'store.dart';
 
@@ -12,6 +13,7 @@ const surface = Color(0xFF1C1C1F);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  registerNativeLicenses();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     systemNavigationBarColor: bg,
@@ -144,10 +146,20 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       body: SafeArea(
         child: CustomScrollView(slivers: [
-          const SliverToBoxAdapter(
+          SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(20, 24, 20, 4),
-              child: Text('Lossless Studio', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+              padding: const EdgeInsets.fromLTRB(20, 24, 8, 4),
+              child: Row(children: [
+                const Expanded(
+                  child: Text('Lossless Studio', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+                ),
+                IconButton(
+                  key: const Key('about'),
+                  tooltip: 'About and licences',
+                  icon: const Icon(Icons.info_outline, color: Colors.white60),
+                  onPressed: () => showAbout(context),
+                ),
+              ]),
             ),
           ),
           const SliverToBoxAdapter(

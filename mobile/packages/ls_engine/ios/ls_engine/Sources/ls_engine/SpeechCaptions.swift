@@ -36,7 +36,7 @@ final class SpeechCaptions {
       let audio = try extractAudio(uri: uri, inMs: inMs, outMs: outMs)
       defer { try? FileManager.default.removeItem(at: audio) }
       let words = try recognize(audio, with: recognizer)
-      cues += lines(from: words).map { line in
+      cues += lines(from: words).map { line -> [String: Any] in
         [
           "start": start + Int64(line.start * 1000 / speed),
           "end": start + Int64(line.end * 1000 / speed),
@@ -70,22 +70,23 @@ final class SpeechCaptions {
     let request = SFSpeechURLRecognitionRequest(url: url)
     request.shouldReportPartialResults = false
     if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
-    request.addsPunctuation = true
+    if #available(iOS 16.0, *) { request.addsPunctuation = true }
     let done = DispatchSemaphore(value: 0)
-    var words: [SFTranscriptionSegment] = []
-    var failure: Error?
+    let found = Box<[SFTranscriptionSegment]>([])
+    let failed = Box<Error?>(nil)
     task = recognizer.recognitionTask(with: request) { result, error in
       if let result, result.isFinal {
-        words = result.bestTranscription.segments
+        found.value = result.bestTranscription.segments
         done.signal()
       } else if let error {
-        failure = error
+        failed.value = error
         done.signal()
       }
     }
     done.wait()
     task = nil
-    if let failure, words.isEmpty {
+    let words = found.value
+    if let failure = failed.value, words.isEmpty {
       // "No speech detected" is not an error for captions.
       if (failure as NSError).code == 1110 { return [] }
       throw failure

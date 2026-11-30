@@ -11,6 +11,13 @@ func toMs(_ t: CMTime) -> Int64 {
   return Int64((CMTimeGetSeconds(t) * 1000).rounded())
 }
 
+/// A value shared with a callback that runs on another thread (the caller does the locking
+/// or waits for the callback before reading it).
+final class Box<T>: @unchecked Sendable {
+  var value: T
+  init(_ value: T) { self.value = value }
+}
+
 struct EngineError: LocalizedError {
   let message: String
   init(_ message: String) { self.message = message }

@@ -275,8 +275,8 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
     }
     let group = DispatchGroup()
     let lock = NSLock()
-    var items = [Int: [String: Any]]()
-    var failures = 0
+    let picked = Box<[Int: [String: Any]]>([:])
+    let failed = Box<Int>(0)
     for (index, r) in results.enumerated() {
       let provider = r.itemProvider
       let isMovie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
@@ -286,14 +286,15 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
       provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
         defer { group.leave() }
         guard let url, let info = try? Media.importFile(url, isImage: !isMovie, name: provider.suggestedName) else {
-          lock.lock(); failures += 1; lock.unlock()
+          lock.lock(); failed.value += 1; lock.unlock()
           return
         }
-        lock.lock(); items[index] = info; lock.unlock()
+        lock.lock(); picked.value[index] = info; lock.unlock()
       }
     }
     group.notify(queue: .main) {
-      if items.isEmpty && failures > 0 {
+      let items = picked.value
+      if items.isEmpty && failed.value > 0 {
         result(FlutterError(code: "engine", message: "The selected items could not be opened", details: nil))
       } else {
         result(items.keys.sorted().compactMap { items[$0] })

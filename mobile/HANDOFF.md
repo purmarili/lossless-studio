@@ -70,10 +70,21 @@ team, then `flutter run` on a real iPhone. Things to check on the first build:
 * Test these on a device: captions (the Speech permission prompt), voice-over (the microphone
   prompt), saving to Photos, and lossless export of iPhone HEVC/Dolby Vision clips.
 
+## Cloud builds (no Mac needed to compile)
+
+`.github/workflows/mobile.yml` builds both apps on every push that touches `mobile/`: Android on
+Linux, iPhone on a GitHub macOS runner (unsigned, so nothing is published). Read the iPhone job's
+"Swift errors and warnings" step for compile errors; the full logs, the Android APK and an iOS
+simulator app are attached to the run as artifacts. Pushing a workflow file needs a token with the
+`workflow` scope: `gh auth refresh -s workflow`.
+
+Compiling is not testing: playback, export, captions and the permission prompts still need a real
+iPhone (or at least a simulator on a Mac).
+
 ## Next steps (in order)
 
-1. **Compile and test the iPhone version** on a Mac. Fix the build errors, then check every row
-   of the table above against Android.
+1. **Compile and test the iPhone version.** Use the cloud build above to fix the build errors,
+   then check every row of the table above against Android on a real iPhone.
 2. **Real-device Android test.** Use real phone footage (4K HEVC, HDR, 60 fps, portrait) and check
    that exports play in the gallery. Measure export speed.
 3. **Store preparation**:
@@ -83,8 +94,9 @@ team, then `flutter run` on a real iPhone. Things to check on the first build:
      TestFlight; privacy "nutrition label" (no data collected; microphone, speech and photos are
      used on the device only).
    * Both stores: screenshots, icon (check `assets/`), short and long descriptions, support URL.
-   * Licences: whisper.cpp (MIT), RNNoise (BSD), and Media3 (Apache 2.0) must be credited in an
-     in-app "Licences" page. Flutter's `showLicensePage` covers Dart packages; add the native ones.
+   * Licences: done. The ⓘ button on the home screen opens About › View licenses, which lists
+     whisper.cpp (MIT), RNNoise (BSD) and Media3 (Apache 2.0) next to the Dart packages
+     (`lib/licenses.dart`, texts in `assets/licenses/`). Not yet looked at on a device.
 4. Optional polish: keyframed 360° direction, stabilization strength slider, preview drag to aim
    360° clips, caption styles.
 
