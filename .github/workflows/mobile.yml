@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
+        shell: bash   # pipefail: a failed build must fail the step even when piped to tee
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +55,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
+        shell: bash   # pipefail: a failed build must fail the step even when piped to tee
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +72,18 @@ jobs:
       # Simulator build: can be dragged onto a simulator on any Mac to try the app.
       - name: Build for the simulator
         run: flutter build ios --debug --simulator 2>&1 | tee ios-sim-build.log
+      # Unsigned .ipa: install on your own iPhone from Windows with a sideloading tool, which
+      # signs it with your Apple ID (expires after 7 days on a free account).
+      - name: Package unsigned .ipa
+        run: |
+          mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry LosslessStudio-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: mobile/LosslessStudio-unsigned.ipa
+          retention-days: 7
       - name: Swift errors and warnings
         if: always()
         run: |

@@ -10,8 +10,8 @@ Read this first when picking the work up on another computer. The app itself is 
   (`packages/ls_engine/ios/`). Both read the same JSON edit description built by
   `buildSpec()` in `lib/spec.dart`.
 * **Android: feature-complete and tested on the emulator.**
-* **iPhone: all features written, but never compiled.** That needs a Mac (or a cloud macOS
-  build). Expect some compile errors on the first build.
+* **iPhone: all features written and compiling** (cloud build, Xcode 26, device and simulator),
+  **but never run.** Nothing in the "iPhone" column below has been tried on a phone yet.
 * Nothing has been published to Google Play or the App Store yet. Store accounts are still to be
   created.
 
@@ -75,7 +75,9 @@ team, then `flutter run` on a real iPhone. Things to check on the first build:
 `.github/workflows/mobile.yml` builds both apps on every push that touches `mobile/`: Android on
 Linux, iPhone on a GitHub macOS runner (unsigned, so nothing is published). Read the iPhone job's
 "Swift errors and warnings" step for compile errors; the full logs, the Android APK and an iOS
-simulator app are attached to the run as artifacts. Pushing a workflow file needs a token with the
+simulator app are attached to the run as artifacts, together with `ios-unsigned-ipa`: an unsigned
+`.ipa` that a Windows sideloading tool (Sideloadly, AltStore) can sign with a free Apple ID and
+install on your own iPhone over USB (it expires after 7 days). Pushing a workflow file needs a token with the
 `workflow` scope: `gh auth refresh -s workflow`.
 
 Compiling is not testing: playback, export, captions and the permission prompts still need a real
@@ -83,8 +85,8 @@ iPhone (or at least a simulator on a Mac).
 
 ## Next steps (in order)
 
-1. **Compile and test the iPhone version.** Use the cloud build above to fix the build errors,
-   then check every row of the table above against Android on a real iPhone.
+1. **Test the iPhone version on a real iPhone** (it compiles; see the cloud build above for how
+   to get it onto a phone). Check every row of the table above against Android.
 2. **Real-device Android test.** Use real phone footage (4K HEVC, HDR, 60 fps, portrait) and check
    that exports play in the gallery. Measure export speed.
 3. **Store preparation**:
