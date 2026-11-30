@@ -28,7 +28,7 @@ In the Play Console (developer account, $25 once):
 
 1. Create the app; enrol in Play App Signing (the keystore above is the *upload* key).
 2. Upload the `.aab` to **Internal testing** first and install it from there.
-3. Store listing: texts in `store/listing.md`, icon `branding/icon_square.png` (512×512 export),
+3. Store listing: texts in `store/listing.md`, icon `branding/play_512.png`,
    phone screenshots (take them on a real phone), feature graphic 1024×500.
 4. Privacy policy URL: `https://github.com/purmarili/lossless-studio/blob/main/mobile/PRIVACY.md`.
 5. Data safety form: no data collected, no data shared.
