@@ -36,6 +36,25 @@ class Engine {
     return [for (final b in r ?? const []) b as Uint8List?];
   }
 
+  /// The exact frame at [timeMs] of a clip, as a photo clip.
+  static Future<MediaInfo> freezeFrame(String uri, int timeMs) async =>
+      MediaInfo.fromMap((await _m.invokeMethod<Map>('freezeFrame', {'uri': uri, 'timeMs': timeMs}))!);
+
+  /// A backwards copy of [inMs, outMs] (picture only). Progress arrives as 'reverseProgress' events.
+  static Future<MediaInfo> reverse(String uri, int inMs, int outMs) async =>
+      MediaInfo.fromMap((await _m.invokeMethod<Map>('reverse', {'uri': uri, 'inMs': inMs, 'outMs': outMs}))!);
+
+  // Voice-over ----------------------------------------------------------------------------------
+  static Future<bool> voicePermission() async => (await _m.invokeMethod<bool>('voice.permission')) ?? false;
+  static Future<void> voiceStart() => _m.invokeMethod('voice.start');
+  static Future<MediaInfo?> voiceStop() async {
+    final r = await _m.invokeMethod<Map>('voice.stop');
+    return r == null ? null : MediaInfo.fromMap(r);
+  }
+
+  static Future<void> voiceCancel() => _m.invokeMethod('voice.cancel');
+  static Future<void> previewVolume(double v) => _m.invokeMethod('preview.volume', {'volume': v});
+
   // Preview -------------------------------------------------------------------------------------
   static Future<int> previewTexture() async => (await _m.invokeMethod<int>('preview.texture'))!;
   static Future<void> previewSet(String spec, int w, int h, int positionMs, {bool play = false}) =>

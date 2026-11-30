@@ -3,7 +3,6 @@
 package io.github.purmarili.lossless_studio
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
@@ -12,21 +11,17 @@ import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.audio.ChannelMixingAudioProcessor
-import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
+import androidx.media3.effect.GaussianBlur
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.ScaleAndRotateTransformation
-import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -38,69 +33,15 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
-import org.json.JSONObject
 import java.io.File
 
 // ---------------------------------------------------------------------------------------------
-// The edit, as sent from Dart (JSON). Times are milliseconds.
-// ---------------------------------------------------------------------------------------------
-
-data class SegSpec(
-    val uri: String, val image: Boolean, val inMs: Long, val outMs: Long, val mediaMs: Long,
-    val speed: Float, val volume: Float, val muted: Boolean,
-    val brightness: Float, val contrast: Float, val saturation: Float, val warmth: Float,
-    val rotate: Int, val fill: Boolean,
-) {
-    val lengthMs: Long get() = ((outMs - inMs) / speed).toLong()
-    val hasLook: Boolean get() = brightness != 0f || contrast != 0f || saturation != 0f || warmth != 0f
-}
-
-data class TextSpec(val png: String, val startMs: Long, val endMs: Long, val x: Float, val y: Float, val widthFrac: Float)
-
-data class MusicSpec(val uri: String, val inMs: Long, val outMs: Long, val mediaMs: Long, val volume: Float, val loop: Boolean)
-
-data class ProjectSpec(
-    val width: Int, val height: Int, val original: Boolean,
-    val segments: List<SegSpec>, val texts: List<TextSpec>, val music: MusicSpec?,
-) {
-    companion object {
-        fun parse(json: String): ProjectSpec {
-            val o = JSONObject(json)
-            val segs = o.getJSONArray("segments").let { a ->
-                (0 until a.length()).map { i ->
-                    val s = a.getJSONObject(i)
-                    SegSpec(
-                        s.getString("uri"), s.optBoolean("image"), s.getLong("in"), s.getLong("out"),
-                        s.optLong("media", s.getLong("out")), s.optDouble("speed", 1.0).toFloat(),
-                        s.optDouble("volume", 1.0).toFloat(), s.optBoolean("muted"),
-                        s.optDouble("brightness", 0.0).toFloat(), s.optDouble("contrast", 0.0).toFloat(),
-                        s.optDouble("saturation", 0.0).toFloat(), s.optDouble("warmth", 0.0).toFloat(),
-                        s.optInt("rotate", 0), s.optBoolean("fill"),
-                    )
-                }
-            }
-            val texts = o.optJSONArray("texts")?.let { a ->
-                (0 until a.length()).map { i ->
-                    val t = a.getJSONObject(i)
-                    TextSpec(
-                        t.getString("png"), t.getLong("start"), t.getLong("end"),
-                        t.getDouble("x").toFloat(), t.getDouble("y").toFloat(), t.getDouble("wf").toFloat(),
-                    )
-                }
-            } ?: emptyList()
-            val music = o.optJSONObject("music")?.let { m ->
-                MusicSpec(
-                    m.getString("uri"), m.optLong("in"), m.getLong("out"), m.getLong("media"),
-                    m.optDouble("volume", 1.0).toFloat(), m.optBoolean("loop"),
-                )
-            }
-            return ProjectSpec(o.getInt("w"), o.getInt("h"), o.optBoolean("original"), segs, texts, music)
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
 // Composition building (shared by the preview player and the exporter, so they always agree)
+//
+// Video sequences, top to bottom: overlays (picture-in-picture), then the main track. When clips
+// overlap in transitions the main track is split into two layers (even / odd clips). Every video
+// sequence spans the whole timeline (gaps fill the rest), so any of them can lead. Audio-only
+// sequences (music, voice-overs) come last.
 // ---------------------------------------------------------------------------------------------
 
 private class ConstantSpeed(private val speed: Float) : SpeedProvider {
@@ -108,46 +49,27 @@ private class ConstantSpeed(private val speed: Float) : SpeedProvider {
     override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
 }
 
-/** A text PNG shown between two output times, centred on (x, y) of the frame. */
-private class TimedOverlay(
-    private val bitmap: Bitmap, private val startUs: Long, private val endUs: Long,
-    x: Float, y: Float, scale: Float,
-) : BitmapOverlay() {
-    private val shown = StaticOverlaySettings.Builder()
-        .setBackgroundFrameAnchor(x * 2 - 1, 1 - y * 2).setScale(scale, scale).build()
-    private val hidden = StaticOverlaySettings.Builder()
-        .setBackgroundFrameAnchor(x * 2 - 1, 1 - y * 2).setScale(scale, scale).setAlphaScale(0f).build()
-
-    override fun getBitmap(presentationTimeUs: Long) = bitmap
-    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
-        if (presentationTimeUs in startUs until endUs) shown else hidden
-}
-
 object Compositions {
+    private val AV = setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)
 
-    private fun volumeProcessor(volume: Float): AudioProcessor {
-        val p = ChannelMixingAudioProcessor()
-        for (n in 1..8) p.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(n, n).scaleBy(volume))
-        return p
-    }
-
-    private fun mediaItem(s: SegSpec): MediaItem {
-        val b = MediaItem.Builder().setUri(Uri.parse(s.uri))
-        if (s.image) {
-            b.setImageDurationMs(s.outMs - s.inMs)
+    private fun clipped(uri: String, image: Boolean, inMs: Long, outMs: Long): MediaItem {
+        val b = MediaItem.Builder().setUri(Uri.parse(uri))
+        if (image) {
+            b.setImageDurationMs(outMs - inMs)
         } else {
             b.setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(s.inMs).setEndPositionMs(s.outMs).build(),
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(inMs).setEndPositionMs(outMs).build(),
             )
         }
         return b.build()
     }
 
-    private fun item(s: SegSpec, w: Int, h: Int): EditedMediaItem {
+    private fun lookEffects(s: SegSpec): List<Effect> {
         val video = mutableListOf<Effect>()
-        if (s.rotate % 360 != 0) {
-            // Media3 rotates counter-clockwise; the app's rotation is clockwise.
-            video += ScaleAndRotateTransformation.Builder().setRotationDegrees((360 - s.rotate % 360).toFloat()).build()
+        val rot = (360 - s.rotate % 360) % 360   // Media3 rotates counter-clockwise; the app's rotation is clockwise
+        if (rot != 0 || s.flip) {
+            video += ScaleAndRotateTransformation.Builder()
+                .setScale(if (s.flip) -1f else 1f, 1f).setRotationDegrees(rot.toFloat()).build()
         }
         if (s.brightness != 0f) video += Brightness(s.brightness.coerceIn(-1f, 1f))
         if (s.contrast != 0f) video += Contrast(s.contrast.coerceIn(-1f, 1f))
@@ -156,14 +78,15 @@ object Compositions {
             val k = s.warmth.coerceIn(-1f, 1f) * 0.15f
             video += RgbAdjustment.Builder().setRedScale(1 + k).setBlueScale(1 - k).build()
         }
-        video += Presentation.createForWidthAndHeight(
-            w, h, if (s.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT,
-        )
-        val audio = mutableListOf<AudioProcessor>()
-        val vol = if (s.muted) 0f else s.volume
-        if (vol != 1f) audio += volumeProcessor(vol)
+        return video
+    }
 
-        val b = EditedMediaItem.Builder(mediaItem(s)).setEffects(Effects(audio, video))
+    private fun mainItem(s: SegSpec, w: Int, h: Int): EditedMediaItem {
+        val video = lookEffects(s).toMutableList()
+        video += FrameEffect(w, h, s.fill, s.blurBackground, s.sharpen.coerceIn(0f, 1f), s.vignette.coerceIn(0f, 1f))
+        if (s.blur > 0f) video += GaussianBlur(1f + 24f * s.blur.coerceIn(0f, 1f))
+        val audio = listOf<AudioProcessor>(GainProcessor(s.startMs, if (s.image) 1f else s.speed, s.gain))
+        val b = EditedMediaItem.Builder(clipped(s.uri, s.image, s.inMs, s.outMs)).setEffects(Effects(audio, video))
         if (s.image) {
             b.setDurationUs((s.outMs - s.inMs) * 1000).setFrameRate(30)
         } else {
@@ -173,43 +96,95 @@ object Compositions {
         return b.build()
     }
 
-    private fun musicSequence(m: MusicSpec): EditedMediaItemSequence {
-        val mi = MediaItem.Builder().setUri(Uri.parse(m.uri)).setClippingConfiguration(
-            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(m.inMs).setEndPositionMs(m.outMs).build(),
-        ).build()
-        val audio = if (m.volume != 1f) listOf(volumeProcessor(m.volume)) else emptyList()
-        val item = EditedMediaItem.Builder(mi).setRemoveVideo(true).setDurationUs(m.mediaMs * 1000)
-            .setEffects(Effects(audio, emptyList())).build()
-        return EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)).addItem(item).setIsLooping(m.loop).build()
+    private fun overlayItem(o: OverlaySpec): EditedMediaItem {
+        val video = listOf<Effect>(Presentation.createForWidthAndHeight(o.w, o.h, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP))
+        val audio = listOf<AudioProcessor>(GainProcessor(o.startMs, 1f, Curve(longArrayOf(0), floatArrayOf(o.volume))))
+        val b = EditedMediaItem.Builder(clipped(o.uri, o.image, o.inMs, o.outMs)).setEffects(Effects(audio, video))
+        if (o.image) b.setDurationUs((o.outMs - o.inMs) * 1000).setFrameRate(30)
+        else b.setDurationUs(maxOf(o.mediaMs, o.outMs) * 1000)
+        return b.build()
+    }
+
+    /** A sequence of [items] placed at their start times, padded with gaps to [totalMs]. */
+    private fun placed(
+        ctx: Context, types: Set<Int>, items: List<Pair<Long, Pair<Long, EditedMediaItem>>>, totalMs: Long, w: Int, h: Int,
+    ): EditedMediaItemSequence {
+        val video = types.contains(C.TRACK_TYPE_VIDEO)
+        val b = EditedMediaItemSequence.Builder(types)
+        var cursor = 0L
+        for ((start, lenAndItem) in items) {
+            val (len, item) = lenAndItem
+            if (start > cursor) b.addGap((start - cursor) * 1000)
+            b.addItem(item)
+            cursor = maxOf(cursor, start) + len
+        }
+        if (totalMs > cursor && video) b.addGap((totalMs - cursor) * 1000)
+        return b.build()
     }
 
     /**
      * The full edit. [texts] are drawn by the engine (export); the preview draws them in Flutter
      * instead so they follow edits instantly.
      */
-    fun build(p: ProjectSpec, w: Int, h: Int, texts: Boolean, hdrMode: Int = Composition.HDR_MODE_KEEP_HDR): Composition {
-        val main = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
-            .addItems(p.segments.map { item(it, w, h) }).build()
-        val seqs = mutableListOf(main)
-        p.music?.let { seqs += musicSequence(it) }
-        val b = Composition.Builder(seqs).setHdrMode(hdrMode)
-        if (texts && p.texts.isNotEmpty()) {
-            val overlays = p.texts.mapNotNull { t ->
-                val bmp = BitmapFactory.decodeFile(t.png) ?: return@mapNotNull null
-                val scale = t.widthFrac * w / bmp.width
-                TimedOverlay(bmp, t.startMs * 1000, t.endMs * 1000, t.x, t.y, scale) as TextureOverlay
-            }
-            if (overlays.isNotEmpty()) b.setEffects(Effects(emptyList(), listOf(OverlayEffect(overlays))))
+    fun build(ctx: Context, p: ProjectSpec, w: Int, h: Int, texts: Boolean, hdrMode: Int = Composition.HDR_MODE_KEEP_HDR): Composition {
+        val total = maxOf(p.durationMs, p.segments.lastOrNull()?.endMs ?: 0L)
+        val sequences = mutableListOf<EditedMediaItemSequence>()
+        val layers = mutableListOf<Layer>()
+
+        for (o in p.overlays) {
+            sequences += placed(ctx, AV, listOf(o.startMs to ((o.outMs - o.inMs) to overlayItem(o))), total, o.w, o.h)
+            layers += Layer.Overlay(o)
         }
+        val mainLayers = if (p.layered) listOf(0, 1) else listOf(0)
+        for (layer in mainLayers) {
+            val segs = p.segments.filter { it.layer == layer }
+            if (segs.isEmpty()) continue
+            sequences += placed(ctx, AV, segs.map { it.startMs to (it.lengthMs to mainItem(it, w, h)) }, total, w, h)
+            layers += Layer.Main(layer, segs, p.transitions)
+        }
+        val videoCount = sequences.size
+        for (a in p.audios) {
+            val items = a.pieces.map { pc ->
+                val item = EditedMediaItem.Builder(clipped(a.uri, false, pc.inMs, pc.outMs))
+                    .setRemoveVideo(true)
+                    .setDurationUs(maxOf(a.mediaMs, pc.outMs) * 1000)
+                    .setEffects(Effects(listOf<AudioProcessor>(GainProcessor(pc.startMs, 1f, pc.gain)), emptyList()))
+                    .build()
+                pc.startMs to ((pc.outMs - pc.inMs) to item)
+            }
+            if (items.isNotEmpty()) sequences += placed(ctx, setOf(C.TRACK_TYPE_AUDIO), items, total, w, h)
+        }
+
+        val b = Composition.Builder(sequences)
+        if (videoCount > 1) {
+            b.setVideoCompositorSettings(LayerSettings(w, h, layers))
+            b.setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)   // layering is SDR-only
+        } else {
+            b.setHdrMode(hdrMode)
+        }
+
+        val whole = mutableListOf<Effect>()
+        if (p.zooms.isNotEmpty()) whole += ZoomTransform(p.zooms)
+        val overlays = mutableListOf<TextureOverlay>()
+        if (p.blacks.any { !it.white }) overlays += FadeOverlay(p.blacks, white = false, width = w, height = h)
+        if (p.blacks.any { it.white }) overlays += FadeOverlay(p.blacks, white = true, width = w, height = h)
+        if (texts) {
+            for (t in p.texts) {
+                val bmp = BitmapFactory.decodeFile(t.png) ?: continue
+                overlays += TextOverlayEffect(bmp, t, t.widthFrac * w / bmp.width)
+            }
+        }
+        if (overlays.isNotEmpty()) whole += OverlayEffect(overlays)
+        if (whole.isNotEmpty()) b.setEffects(Effects(emptyList(), whole))
         return b.build()
     }
 
     /** Untouched clips, for a stream copy (no effects at all, so Media3 can transmux). */
     fun buildCopy(p: ProjectSpec, transmux: Boolean = true): Composition {
         val items = p.segments.map { s ->
-            EditedMediaItem.Builder(mediaItem(s)).setDurationUs(maxOf(s.mediaMs, s.outMs) * 1000).build()
+            EditedMediaItem.Builder(clipped(s.uri, false, s.inMs, s.outMs)).setDurationUs(maxOf(s.mediaMs, s.outMs) * 1000).build()
         }
-        val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)).addItems(items).build()
+        val seq = EditedMediaItemSequence.Builder(AV).addItems(items).build()
         return Composition.Builder(seq).setTransmuxAudio(transmux).setTransmuxVideo(transmux).build()
     }
 }
@@ -226,13 +201,18 @@ object Planner {
     fun plan(ctx: Context, p: ProjectSpec): Plan {
         fun enc(reason: String) = Plan(ExportMode.ENCODE, reason)
         if (p.texts.isNotEmpty()) return enc("Text is drawn into the picture")
-        if (p.music != null) return enc("Music is mixed into the sound")
+        if (p.audios.isNotEmpty()) return enc("Music or voice-over is mixed into the sound")
+        if (p.overlays.isNotEmpty()) return enc("Picture-in-picture layers are drawn into the picture")
+        if (p.transitions.isNotEmpty()) return enc("Transitions blend clips together")
+        if (p.blacks.isNotEmpty() || p.zooms.isNotEmpty()) return enc("Fades or zoom change the picture")
         if (!p.original) return enc("The frame size or resolution changes")
         val segs = p.segments
         if (segs.any { it.image }) return enc("Photos are turned into video")
         if (segs.any { it.speed != 1f }) return enc("Speed changes")
-        if (segs.any { it.volume != 1f || it.muted }) return enc("Volume changes")
-        if (segs.any { it.hasLook || it.rotate % 360 != 0 }) return enc("Colour or rotation changes")
+        if (segs.any { it.gain.at(it.startMs.toDouble()) != 1f || it.gain.at(it.endMs - 1.0) != 1f || it.volume != 1f || it.muted }) {
+            return enc("Volume changes")
+        }
+        if (segs.any { it.hasLook || it.hasEffects || it.rotate % 360 != 0 }) return enc("Colour, effects or rotation change the picture")
         val infos = segs.map { it.uri }.distinct().associateWith {
             try { Media.probe(ctx, Uri.parse(it)) } catch (_: Exception) { null }
         }
@@ -316,7 +296,7 @@ class Exporter(
                 )
                 builder.setPortraitEncodingEnabled(false)
                 Compositions.build(
-                    spec, spec.width, spec.height, texts = true,
+                    ctx, spec, spec.width, spec.height, texts = true,
                     hdrMode = if (keepHdr) Composition.HDR_MODE_KEEP_HDR else Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL,
                 )
             }

@@ -1,5 +1,6 @@
 // CapCut-style timeline: the playhead stays in the middle and the tracks scroll under it.
 // Scrolling seeks; pinch zooms; tap selects; handles trim the selected item.
+// Rows (top to bottom): ruler, text, overlays (picture-in-picture), main clips, audio lanes.
 
 import 'dart:math' as math;
 
@@ -8,10 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import 'engine.dart';
 import 'model.dart';
 
-const _rulerH = 24.0, _textH = 30.0, _mainH = 58.0, _musicH = 30.0, _gap = 6.0, _handleW = 16.0, _tileW = 40.0;
-const timelineHeight = _rulerH + _textH + _mainH + _musicH + _gap * 3 + 8;
+const _rulerH = 24.0, _textH = 28.0, _overlayH = 34.0, _mainH = 58.0, _audioH = 28.0, _gap = 6.0, _handleW = 16.0;
+const _tileW = 40.0;
 
-enum Sel { none, segment, text, music }
+enum Sel { none, segment, text, overlay, audio }
 
 class Selection {
   final Sel kind;
@@ -20,7 +21,51 @@ class Selection {
   static const none = Selection(Sel.none);
   bool isSeg(String id) => kind == Sel.segment && this.id == id;
   bool isText(String id) => kind == Sel.text && this.id == id;
+  bool isOverlay(String id) => kind == Sel.overlay && this.id == id;
+  bool isAudio(String id) => kind == Sel.audio && this.id == id;
 }
+
+/// Lane per audio item so overlapping items don't cover each other.
+Map<String, int> audioLanes(Project p) {
+  final total = p.durationMs;
+  final ends = <int>[];
+  final lanes = <String, int>{};
+  final items = [...p.audios]..sort((a, b) => a.startMs.compareTo(b.startMs));
+  for (final a in items) {
+    var lane = ends.indexWhere((e) => e <= a.startMs);
+    if (lane < 0) {
+      lane = ends.length;
+      ends.add(0);
+    }
+    ends[lane] = a.endMs(total);
+    lanes[a.id] = lane;
+  }
+  return lanes;
+}
+
+class _Rows {
+  final double text, overlay, main, audio, height;
+  _Rows(this.text, this.overlay, this.main, this.audio, this.height);
+
+  factory _Rows.of(Project p) {
+    var y = _rulerH + _gap;
+    final text = y;
+    if (p.texts.isNotEmpty) y += _textH + _gap;
+    final overlay = y;
+    if (p.overlays.isNotEmpty) y += _overlayH + _gap;
+    final main = y;
+    y += _mainH + _gap;
+    final audio = y;
+    final lanes = p.audios.isEmpty ? 0 : audioLanes(p).values.fold(0, math.max) + 1;
+    y += lanes * (_audioH + _gap);
+    return _Rows(text, overlay, main, audio, math.max(y + 4, _rulerH + _mainH + 70));
+  }
+}
+
+double timelineHeightFor(Project p) => _Rows.of(p).height;
+
+/// Drag callback: [side] is 'in', 'out' or 'move'; [deltaMs] is timeline time; [done] on release.
+typedef ItemDrag = void Function(Sel kind, String id, String side, double deltaMs, bool done);
 
 class Timeline extends StatefulWidget {
   final Project project;
@@ -31,10 +76,8 @@ class Timeline extends StatefulWidget {
   final void Function(Selection) onSelect;
   final void Function(double pxPerMs) onZoom;
   final VoidCallback onAdd;
-
-  /// Trim: [side] is 'in' or 'out'; [deltaMs] is timeline time; [done] on release.
-  final void Function(String id, String side, double deltaMs, bool done) onTrimSegment;
-  final void Function(String id, String side, double deltaMs, bool done) onTrimText; // side: in|out|move
+  final ItemDrag onDrag;
+  final void Function(int index) onTransition; // tapped the marker between clip index and index + 1
 
   const Timeline({
     super.key,
@@ -46,8 +89,8 @@ class Timeline extends StatefulWidget {
     required this.onSelect,
     required this.onZoom,
     required this.onAdd,
-    required this.onTrimSegment,
-    required this.onTrimText,
+    required this.onDrag,
+    required this.onTransition,
   });
 
   @override
@@ -115,8 +158,7 @@ class _TimelineState extends State<Timeline> {
     _pointers[e.pointer] = e.position;
     if (_pointers.length == 2 && _pinchStartDist != null && _pinchStartDist! > 10) {
       final p = _pointers.values.toList();
-      final z = (_pinchStartZoom! * (p[0] - p[1]).distance / _pinchStartDist!).clamp(0.004, 0.6);
-      widget.onZoom(z);
+      widget.onZoom((_pinchStartZoom! * (p[0] - p[1]).distance / _pinchStartDist!).clamp(0.004, 0.6));
     }
   }
 
@@ -130,10 +172,10 @@ class _TimelineState extends State<Timeline> {
 
   @override
   Widget build(BuildContext context) {
+    final rows = _Rows.of(widget.project);
     return LayoutBuilder(builder: (context, box) {
       final half = box.maxWidth / 2;
-      final p = widget.project;
-      final contentW = p.durationMs * widget.pxPerMs;
+      final contentW = widget.project.durationMs * widget.pxPerMs;
       return Listener(
         onPointerDown: _pointerDown,
         onPointerMove: _pointerMove,
@@ -152,16 +194,15 @@ class _TimelineState extends State<Timeline> {
                 onTap: () => widget.onSelect(Selection.none),
                 child: SizedBox(
                   width: contentW,
-                  height: timelineHeight,
+                  height: rows.height,
                   child: AnimatedBuilder(
                     animation: _scroll,
-                    builder: (context, _) => _tracks(contentW, half, box.maxWidth),
+                    builder: (context, _) => _tracks(rows, contentW, half),
                   ),
                 ),
               ),
             ),
           ),
-          // Playhead
           Positioned(
             left: half - 1,
             top: 0,
@@ -175,10 +216,9 @@ class _TimelineState extends State<Timeline> {
               ),
             ),
           ),
-          // Add media
           Positioned(
             right: 10,
-            top: _rulerH + _textH + _gap * 2 + (_mainH - 40) / 2,
+            top: rows.main + (_mainH - 40) / 2,
             child: Material(
               color: Colors.white,
               borderRadius: BorderRadius.circular(8),
@@ -196,120 +236,167 @@ class _TimelineState extends State<Timeline> {
     });
   }
 
-  Widget _tracks(double contentW, double half, double viewW) {
+  Widget _tracks(_Rows rows, double contentW, double half) {
     final p = widget.project;
     final z = widget.pxPerMs;
+    final total = p.durationMs;
     final off = _scroll.hasClients ? _scroll.offset : widget.positionMs * z;
-    // Visible content range (content x), with a margin.
     final visFrom = off - half - 100, visTo = off + half + 100;
+    final sel = widget.selection;
     final children = <Widget>[
-      Positioned(left: 0, top: 0, width: contentW, height: _rulerH, child: CustomPaint(painter: _RulerPainter(z, p.durationMs))),
+      Positioned(
+          key: const ValueKey('ruler'),
+          left: 0,
+          top: 0,
+          width: contentW,
+          height: _rulerH,
+          child: CustomPaint(painter: _RulerPainter(z, total))),
     ];
 
-    // Text track
-    const textTop = _rulerH + _gap;
+    Widget bar(Sel kind, String id, Color color, String label, IconData icon, bool selected) => _Bar(
+          color: color,
+          label: label,
+          icon: icon,
+          selected: selected,
+          onTap: () => widget.onSelect(Selection(kind, id)),
+          onDrag: selected ? (side, dx, done) => widget.onDrag(kind, id, side, dx / z, done) : null,
+        );
+
     for (final t in p.texts) {
-      final sel = widget.selection.isText(t.id);
-      final left = t.startMs * z, w = math.max(8.0, (t.endMs - t.startMs) * z);
       children.add(Positioned(
         key: ValueKey('text-${t.id}'),
-        left: left,
-        top: textTop,
-        width: w,
+        left: t.startMs * z,
+        top: rows.text,
+        width: math.max(8.0, (t.endMs - t.startMs) * z),
         height: _textH,
-        child: _bar(
-          color: const Color(0xFFB86BFF),
-          label: t.text.replaceAll('\n', ' '),
-          icon: Icons.title,
-          selected: sel,
-          onTap: () => widget.onSelect(Selection(Sel.text, t.id)),
-          onMove: sel ? (dx, done) => widget.onTrimText(t.id, 'move', dx / z, done) : null,
-          onIn: sel ? (dx, done) => widget.onTrimText(t.id, 'in', dx / z, done) : null,
-          onOut: sel ? (dx, done) => widget.onTrimText(t.id, 'out', dx / z, done) : null,
+        child: bar(Sel.text, t.id, const Color(0xFFB86BFF), t.text.replaceAll('\n', ' '), Icons.title, sel.isText(t.id)),
+      ));
+    }
+
+    for (final o in p.overlays) {
+      children.add(Positioned(
+        key: ValueKey('ov-${o.id}'),
+        left: o.startMs * z,
+        top: rows.overlay,
+        width: math.max(8.0, o.lengthMs * z),
+        height: _overlayH,
+        child: bar(Sel.overlay, o.id, const Color(0xFFE8A33D), o.media.name, Icons.picture_in_picture_alt, sel.isOverlay(o.id)),
+      ));
+    }
+
+    // Main track: each clip is drawn up to where the next one starts (transitions overlap).
+    final starts = p.starts();
+    for (var i = 0; i < p.segments.length; i++) {
+      final s = p.segments[i];
+      final x = starts[i] * z;
+      final w = (i < p.segments.length - 1 ? starts[i + 1] - starts[i] : s.lengthMs) * z;
+      if (x + w < visFrom || x > visTo) continue;
+      children.add(Positioned(
+        key: ValueKey('seg-${s.id}'),
+        left: x,
+        top: rows.main,
+        width: w,
+        height: _mainH,
+        child: _ClipView(
+          key: ValueKey('clip-${s.id}'),
+          segment: s,
+          pxPerMs: z,
+          visFrom: visFrom - x,
+          visTo: visTo - x,
+          selected: sel.isSeg(s.id),
+          onTap: () => widget.onSelect(Selection(Sel.segment, s.id)),
+          onTrim: (side, dx, done) => widget.onDrag(Sel.segment, s.id, side, dx / z, done),
+        ),
+      ));
+    }
+    // Transition markers at each join.
+    for (var i = 0; i < p.segments.length - 1; i++) {
+      final x = starts[i + 1] * z;
+      if (x < visFrom || x > visTo) continue;
+      final has = p.transitionAfter(i) > 0;
+      children.add(Positioned(
+        key: ValueKey('tr-${p.segments[i].id}'),
+        left: x - 12,
+        top: rows.main + _mainH / 2 - 12,
+        width: 24,
+        height: 24,
+        child: GestureDetector(
+          key: Key('transition-$i'),
+          onTap: () => widget.onTransition(i),
+          child: Container(
+            decoration: BoxDecoration(
+              color: has ? Colors.white : Colors.black87,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(color: Colors.white, width: 1.5),
+            ),
+            child: Icon(has ? Icons.auto_awesome_motion : Icons.add, size: 14, color: has ? Colors.black : Colors.white),
+          ),
         ),
       ));
     }
 
-    // Main track
-    const mainTop = textTop + _textH + _gap;
-    var x = 0.0;
-    for (var i = 0; i < p.segments.length; i++) {
-      final s = p.segments[i];
-      final w = s.lengthMs * z;
-      if (x + w >= visFrom && x <= visTo) {
-        children.add(Positioned(
-          key: ValueKey('seg-${s.id}'),
-          left: x,
-          top: mainTop,
-          width: w,
-          height: _mainH,
-          child: _ClipView(
-            key: ValueKey('clip-${s.id}'),
-            segment: s,
-            pxPerMs: z,
-            visFrom: visFrom - x,
-            visTo: visTo - x,
-            selected: widget.selection.isSeg(s.id),
-            onTap: () => widget.onSelect(Selection(Sel.segment, s.id)),
-            onTrim: (side, dx, done) => widget.onTrimSegment(s.id, side, dx / z, done),
-          ),
-        ));
-      }
-      x += w;
-    }
-
-    // Music track
-    const musicTop = mainTop + _mainH + _gap;
-    final m = p.music;
-    if (m != null && p.durationMs > 0) {
+    final lanes = audioLanes(p);
+    for (final a in p.audios) {
+      final end = a.endMs(total);
+      if (end <= a.startMs) continue;
       children.add(Positioned(
-        key: const ValueKey('music'),
-        left: 0,
-        top: musicTop,
-        width: math.max(8.0, p.musicEndMs * z),
-        height: _musicH,
-        child: _bar(
-          color: const Color(0xFF2FB673),
-          label: m.media.name,
-          icon: Icons.music_note,
-          selected: widget.selection.kind == Sel.music,
-          onTap: () => widget.onSelect(const Selection(Sel.music)),
-        ),
+        key: ValueKey('au-${a.id}'),
+        left: a.startMs * z,
+        top: rows.audio + (lanes[a.id] ?? 0) * (_audioH + _gap),
+        width: math.max(8.0, (end - a.startMs) * z),
+        height: _audioH,
+        child: bar(Sel.audio, a.id, a.isVoice ? const Color(0xFFE5674C) : const Color(0xFF2FB673),
+            a.isVoice ? 'Voice-over' : a.media.name, a.isVoice ? Icons.mic : Icons.music_note, sel.isAudio(a.id)),
       ));
     }
     return Stack(clipBehavior: Clip.none, children: children);
   }
+}
 
-  Widget _bar({
-    required Color color,
-    required String label,
-    required IconData icon,
-    required bool selected,
-    required VoidCallback onTap,
-    void Function(double dx, bool done)? onMove,
-    void Function(double dx, bool done)? onIn,
-    void Function(double dx, bool done)? onOut,
-  }) {
-    Widget handle(void Function(double, bool) f, bool left) => GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragUpdate: (d) => f(d.delta.dx, false),
-          onHorizontalDragEnd: (_) => f(0, true),
-          onHorizontalDragCancel: () => f(0, true),
-          child: Container(
-            width: 14,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.horizontal(
-                  left: left ? const Radius.circular(5) : Radius.zero, right: left ? Radius.zero : const Radius.circular(5)),
-            ),
-            child: const Center(child: SizedBox(width: 2, height: 12, child: ColoredBox(color: Colors.black54))),
+/// A bar on the text / overlay / audio rows. When selected: drag to move, handles to trim.
+class _Bar extends StatelessWidget {
+  final Color color;
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+  final void Function(String side, double dx, bool done)? onDrag;
+
+  const _Bar({
+    required this.color,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+    required this.onDrag,
+  });
+
+  Widget _handle(String side) => GestureDetector(
+        key: ValueKey('h-$side'),
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: (d) => onDrag!(side, d.delta.dx, false),
+        onHorizontalDragEnd: (_) => onDrag!(side, 0, true),
+        onHorizontalDragCancel: () => onDrag!(side, 0, true),
+        child: Container(
+          width: 14,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.horizontal(
+                left: side == 'in' ? const Radius.circular(5) : Radius.zero,
+                right: side == 'out' ? const Radius.circular(5) : Radius.zero),
           ),
-        );
+          child: const Center(child: SizedBox(width: 2, height: 12, child: ColoredBox(color: Colors.black54))),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final drag = onDrag;
     return GestureDetector(
       onTap: onTap,
-      onHorizontalDragUpdate: onMove == null ? null : (d) => onMove(d.delta.dx, false),
-      onHorizontalDragEnd: onMove == null ? null : (_) => onMove(0, true),
-      onHorizontalDragCancel: onMove == null ? null : () => onMove(0, true),
+      onHorizontalDragUpdate: drag == null ? null : (d) => drag('move', d.delta.dx, false),
+      onHorizontalDragEnd: drag == null ? null : (_) => drag('move', 0, true),
+      onHorizontalDragCancel: drag == null ? null : () => drag('move', 0, true),
       child: Container(
         decoration: BoxDecoration(
           color: color.withValues(alpha: selected ? 0.95 : 0.7),
@@ -317,7 +404,7 @@ class _TimelineState extends State<Timeline> {
           border: selected ? Border.all(color: Colors.white, width: 2) : null,
         ),
         child: Row(children: [
-          if (onIn != null) handle(onIn, true),
+          if (drag != null) _handle('in'),
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -333,7 +420,7 @@ class _TimelineState extends State<Timeline> {
               ]),
             ),
           ),
-          if (onOut != null) handle(onOut, false),
+          if (drag != null) _handle('out'),
         ]),
       ),
     );
@@ -382,7 +469,11 @@ class _ClipViewState extends State<_ClipView> {
         width: _tileW,
         child: img == null
             ? const ColoredBox(color: Color(0xFF2A2A2E))
-            : Image.memory(img, fit: BoxFit.cover, gaplessPlayback: true),
+            : Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.diagonal3Values(s.flip ? -1 : 1, 1, 1),
+                child: Image.memory(img, fit: BoxFit.cover, gaplessPlayback: true),
+              ),
       ));
     }
     if (wanted.isNotEmpty) {
@@ -392,8 +483,11 @@ class _ClipViewState extends State<_ClipView> {
     }
     final badges = <String>[
       if (s.speed != 1) '${_fmt(s.speed)}x',
+      if (s.isReversed) 'reversed',
       if (s.muted) 'muted',
       if (s.isImage) 'photo',
+      if (s.look != 'none') lookNames[s.look] ?? s.look,
+      if (!s.zoom.isNone) 'zoom',
     ];
     return GestureDetector(
       onTap: widget.onTap,
@@ -430,9 +524,9 @@ class _ClipViewState extends State<_ClipView> {
   Widget _handle(String side, bool left) => GestureDetector(
         key: Key('trim-$side'),
         behavior: HitTestBehavior.opaque,
-        onHorizontalDragCancel: () => widget.onTrim(side, 0, true),
         onHorizontalDragUpdate: (d) => widget.onTrim(side, d.delta.dx, false),
         onHorizontalDragEnd: (_) => widget.onTrim(side, 0, true),
+        onHorizontalDragCancel: () => widget.onTrim(side, 0, true),
         child: Container(
           color: Colors.white,
           child: Center(child: Icon(left ? Icons.chevron_left : Icons.chevron_right, size: 16, color: Colors.black)),

@@ -2,7 +2,9 @@
 
 package io.github.purmarili.lossless_studio
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +32,13 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
     private val preview = Preview(ctx, flutterEngine.renderer) { emit(it) }
     private var exporter: Exporter? = null
     private var pendingPick: MethodChannel.Result? = null
+    private var pendingPermission: MethodChannel.Result? = null
+    private val recorder = VoiceRecorder(ctx)
+    private val askMic: ActivityResultLauncher<String> =
+        activity.activityResultRegistry.register("ls_mic", ActivityResultContracts.RequestPermission()) { granted ->
+            pendingPermission?.success(granted)
+            pendingPermission = null
+        }
 
     private val pickVisual: ActivityResultLauncher<PickVisualMediaRequest> =
         activity.activityResultRegistry.register("ls_pick_visual", ActivityResultContracts.PickMultipleVisualMedia(100)) {
@@ -116,12 +125,39 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                 val h = call.argument<Int>("maxHeight") ?: 160
                 background(result) { Media.thumbnails(ctx, uri, image, times, w, h) }
             }
-            "cleanupMedia" -> result.success(null)   // Android uses gallery URIs in place; no copies
+            "cleanupMedia" -> result.success(null)
+            "freezeFrame" -> {
+                val uri = Uri.parse(call.argument<String>("uri"))
+                val ms = call.argument<Number>("timeMs")!!.toLong()
+                background(result) { FreezeFrame.capture(ctx, uri, ms).toMap() }
+            }
+            "reverse" -> {
+                val uri = Uri.parse(call.argument<String>("uri"))
+                val inMs = call.argument<Number>("inMs")!!.toLong()
+                val outMs = call.argument<Number>("outMs")!!.toLong()
+                background(result) {
+                    Reverser.reverse(ctx, uri, inMs, outMs) { emit(mapOf("type" to "reverseProgress", "progress" to it)) }.toMap()
+                }
+            }
+            "voice.permission" -> {
+                if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    result.success(true)
+                } else {
+                    pendingPermission?.success(false)
+                    pendingPermission = result
+                    askMic.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            "voice.start" -> { recorder.start(); result.success(null) }
+            "voice.stop" -> result.success(recorder.stop()?.toMap())
+            "voice.cancel" -> { recorder.cancel(); result.success(null) }
+            "preview.volume" -> { preview.setVolume((call.argument<Number>("volume") ?: 1).toFloat()); result.success(null) }   // Android uses gallery URIs in place; no copies
             "preview.texture" -> result.success(preview.textureId)
             "preview.set" -> {
-                val spec = ProjectSpec.parse(call.argument<String>("project")!!)
+                val json = call.argument<String>("project")!!
+                val spec = ProjectSpec.parse(json)
                 preview.setProject(
-                    spec, call.argument<Int>("w")!!, call.argument<Int>("h")!!,
+                    json, spec, call.argument<Int>("w")!!, call.argument<Int>("h")!!,
                     (call.argument<Number>("positionMs") ?: 0).toLong(), call.argument<Boolean>("play") ?: false,
                 )
                 result.success(null)
@@ -188,6 +224,8 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
         preview.release()
         pickVisual.unregister()
         pickAudio.unregister()
+        askMic.unregister()
+        recorder.cancel()
         channel.setMethodCallHandler(null)
         io.shutdown()
     }

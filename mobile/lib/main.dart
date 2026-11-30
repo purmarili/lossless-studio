@@ -62,7 +62,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final p = await Store.list();
     if (mounted) setState(() => _projects = p);
     final used = <String>{
-      for (final pr in p) ...[for (final s in pr.segments) s.media.uri, if (pr.music != null) pr.music!.media.uri],
+      for (final pr in p) ...[
+        for (final s in pr.segments) ...[s.media.uri, if (s.reversedFrom != null) (s.reversedFrom!['media'] as Map)['uri'] as String],
+        for (final o in pr.overlays) o.media.uri,
+        for (final a in pr.audios) a.media.uri,
+      ],
     };
     Engine.cleanupMedia(used).catchError((_) {});
   }

@@ -1,10 +1,14 @@
-// The edit: clips on the main track, text, and music. Times are milliseconds.
+// The edit: clips on the main track, picture-in-picture overlays, text, and audio.
+// Times are milliseconds. JSON stays backwards compatible: every new field is optional.
 
 import 'dart:convert';
 import 'dart:math' as math;
 
 int _id = DateTime.now().microsecondsSinceEpoch;
 String newId() => (_id++).toRadixString(36);
+
+double _d(Object? v, [double def = 0]) => (v as num?)?.toDouble() ?? def;
+int _i(Object? v, [int def = 0]) => (v as num?)?.toInt() ?? def;
 
 class MediaInfo {
   final String uri, name, kind; // kind: video | image | audio
@@ -34,15 +38,15 @@ class MediaInfo {
         uri: m['uri'] as String,
         name: (m['name'] ?? 'media') as String,
         kind: (m['kind'] ?? 'video') as String,
-        durationMs: (m['durationMs'] as num?)?.toInt() ?? 0,
-        width: (m['width'] as num?)?.toInt() ?? 0,
-        height: (m['height'] as num?)?.toInt() ?? 0,
-        rotation: (m['rotation'] as num?)?.toInt() ?? 0,
+        durationMs: _i(m['durationMs']),
+        width: _i(m['width']),
+        height: _i(m['height']),
+        rotation: _i(m['rotation']),
         hasAudio: m['hasAudio'] == true,
         hdr: m['hdr'] == true,
         videoMime: m['videoMime'] as String?,
         audioMime: m['audioMime'] as String?,
-        fps: (m['fps'] as num?)?.toDouble() ?? 30,
+        fps: _d(m['fps'], 30),
       );
 
   Map<String, dynamic> toJson() => {
@@ -55,6 +59,39 @@ class MediaInfo {
 const photoDefaultMs = 3000;
 const minClipMs = 100;
 
+/// Zoom / pan over a clip ("Ken Burns"); a static one is a crop. Scale >= 1, pan -1..1 of the
+/// room the zoom leaves (0 = centred).
+class Zoom {
+  double s0, x0, y0, s1, x1, y1;
+  Zoom({this.s0 = 1, this.x0 = 0, this.y0 = 0, this.s1 = 1, this.x1 = 0, this.y1 = 0});
+  bool get isNone => s0 == 1 && s1 == 1 && x0 == 0 && y0 == 0 && x1 == 0 && y1 == 0;
+  Map<String, dynamic> toJson() => {'s0': s0, 'x0': x0, 'y0': y0, 's1': s1, 'x1': x1, 'y1': y1};
+  factory Zoom.fromJson(Map m) => Zoom(
+      s0: _d(m['s0'], 1), x0: _d(m['x0']), y0: _d(m['y0']), s1: _d(m['s1'], 1), x1: _d(m['x1']), y1: _d(m['y1']));
+}
+
+const transitionNames = <String, String>{
+  'none': 'None', 'crossfade': 'Dissolve', 'black': 'Fade to black', 'white': 'Flash',
+  'slideLeft': 'Slide left', 'slideRight': 'Slide right', 'slideUp': 'Slide up', 'zoom': 'Zoom',
+};
+
+/// Colour presets for the Adjust tool: brightness, contrast, saturation, warmth.
+const looks = <String, List<double>>{
+  'none': [0, 0, 0, 0],
+  'vivid': [0.02, 0.12, 0.35, 0.05],
+  'warm': [0.02, 0.05, 0.1, 0.5],
+  'cool': [0, 0.05, 0, -0.5],
+  'film': [0.03, -0.1, -0.25, 0.25],
+  'bw': [0, 0.15, -1, 0],
+  'noir': [-0.05, 0.4, -1, 0],
+  'fade': [0.08, -0.25, -0.3, 0],
+  'punch': [0, 0.3, 0.2, 0],
+};
+const lookNames = <String, String>{
+  'none': 'Original', 'vivid': 'Vivid', 'warm': 'Warm', 'cool': 'Cool', 'film': 'Film',
+  'bw': 'B&W', 'noir': 'Noir', 'fade': 'Faded', 'punch': 'Punch',
+};
+
 class Segment {
   String id;
   MediaInfo media;
@@ -62,8 +99,17 @@ class Segment {
   double speed = 1, volume = 1;
   bool muted = false;
   double brightness = 0, contrast = 0, saturation = 0, warmth = 0; // -1..1
+  String look = 'none';
   int rotate = 0; // clockwise degrees
-  bool fill = false; // crop to fill the frame instead of black bars
+  bool flip = false;
+  bool fill = false; // crop to fill the frame instead of bars
+  double blur = 0, sharpen = 0, vignette = 0; // 0..1
+  int fadeInMs = 0, fadeOutMs = 0; // picture from / to black
+  int audioFadeInMs = 0, audioFadeOutMs = 0;
+  Zoom zoom = Zoom();
+  String transition = 'none'; // into the next clip
+  int transitionMs = 500;
+  Map<String, dynamic>? reversedFrom; // {media, in, out} when this clip is a reversed copy
 
   Segment(this.media, {String? id, int? inMs, int? outMs})
       : id = id ?? newId(),
@@ -71,9 +117,12 @@ class Segment {
         outMs = outMs ?? (media.isImage ? photoDefaultMs : media.durationMs);
 
   bool get isImage => media.isImage;
+  bool get isReversed => reversedFrom != null;
   int get lengthMs => isImage ? outMs - inMs : ((outMs - inMs) / speed).round();
   int get maxOutMs => isImage ? 60000 : media.durationMs;
   bool get hasLook => brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0;
+  bool get hasEffects =>
+      flip || blur > 0 || sharpen > 0 || vignette > 0 || fadeInMs > 0 || fadeOutMs > 0 || !zoom.isNone;
 
   /// Source time for a time inside this segment (0..lengthMs).
   int srcAt(int localMs) => isImage ? inMs + localMs : inMs + (localMs * speed).round();
@@ -84,38 +133,145 @@ class Segment {
     return swap ? (media.height, media.width) : (media.width, media.height);
   }
 
+  void applyLook(String name) {
+    final v = looks[name] ?? looks['none']!;
+    look = name;
+    brightness = v[0];
+    contrast = v[1];
+    saturation = v[2];
+    warmth = v[3];
+  }
+
   Segment clone({bool sameId = false}) => Segment.fromJson(toJson())..id = sameId ? id : newId();
 
   Map<String, dynamic> toJson() => {
         'id': id, 'media': media.toJson(), 'in': inMs, 'out': outMs, 'speed': speed,
         'volume': volume, 'muted': muted, 'brightness': brightness, 'contrast': contrast,
-        'saturation': saturation, 'warmth': warmth, 'rotate': rotate, 'fill': fill,
+        'saturation': saturation, 'warmth': warmth, 'look': look, 'rotate': rotate, 'flip': flip,
+        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette,
+        'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'audioFadeIn': audioFadeInMs, 'audioFadeOut': audioFadeOutMs,
+        'zoom': zoom.toJson(), 'transition': transition, 'transitionMs': transitionMs,
+        'reversedFrom': reversedFrom,
       };
 
   factory Segment.fromJson(Map m) => Segment(MediaInfo.fromMap(m['media'] as Map),
-      id: m['id'] as String?, inMs: (m['in'] as num).toInt(), outMs: (m['out'] as num).toInt())
-    ..speed = (m['speed'] as num?)?.toDouble() ?? 1
-    ..volume = (m['volume'] as num?)?.toDouble() ?? 1
+      id: m['id'] as String?, inMs: _i(m['in']), outMs: _i(m['out']))
+    ..speed = _d(m['speed'], 1)
+    ..volume = _d(m['volume'], 1)
     ..muted = m['muted'] == true
-    ..brightness = (m['brightness'] as num?)?.toDouble() ?? 0
-    ..contrast = (m['contrast'] as num?)?.toDouble() ?? 0
-    ..saturation = (m['saturation'] as num?)?.toDouble() ?? 0
-    ..warmth = (m['warmth'] as num?)?.toDouble() ?? 0
-    ..rotate = (m['rotate'] as num?)?.toInt() ?? 0
-    ..fill = m['fill'] == true;
+    ..brightness = _d(m['brightness'])
+    ..contrast = _d(m['contrast'])
+    ..saturation = _d(m['saturation'])
+    ..warmth = _d(m['warmth'])
+    ..look = (m['look'] as String?) ?? 'none'
+    ..rotate = _i(m['rotate'])
+    ..flip = m['flip'] == true
+    ..fill = m['fill'] == true
+    ..blur = _d(m['blur'])
+    ..sharpen = _d(m['sharpen'])
+    ..vignette = _d(m['vignette'])
+    ..fadeInMs = _i(m['fadeIn'])
+    ..fadeOutMs = _i(m['fadeOut'])
+    ..audioFadeInMs = _i(m['audioFadeIn'])
+    ..audioFadeOutMs = _i(m['audioFadeOut'])
+    ..zoom = m['zoom'] is Map ? Zoom.fromJson(m['zoom'] as Map) : Zoom()
+    ..transition = (m['transition'] as String?) ?? 'none'
+    ..transitionMs = _i(m['transitionMs'], 500)
+    ..reversedFrom = (m['reversedFrom'] as Map?)?.cast<String, dynamic>();
+}
 
-  /// Engine format (see EditGraph.kt).
-  Map<String, dynamic> spec() => {
-        'uri': media.uri, 'image': isImage, 'in': inMs, 'out': outMs, 'media': media.durationMs,
-        'speed': speed, 'volume': volume, 'muted': muted, 'brightness': brightness,
-        'contrast': contrast, 'saturation': saturation, 'warmth': warmth, 'rotate': rotate, 'fill': fill,
+/// Picture-in-picture: a video or photo layered over the main track.
+class OverlayItem {
+  String id;
+  MediaInfo media;
+  int startMs, inMs, outMs;
+  double x = 0.5, y = 0.5; // centre, fraction of the frame
+  double size = 0.45; // width, fraction of the frame width
+  double opacity = 1, volume = 1;
+  bool muted = false;
+
+  OverlayItem(this.media, {required this.startMs, String? id, int? inMs, int? outMs})
+      : id = id ?? newId(),
+        inMs = inMs ?? 0,
+        outMs = outMs ?? (media.isImage ? photoDefaultMs : media.durationMs);
+
+  bool get isImage => media.isImage;
+  int get lengthMs => outMs - inMs;
+  int get endMs => startMs + lengthMs;
+  int get maxOutMs => isImage ? 60000 : media.durationMs;
+
+  /// Display aspect (width / height) of the overlay media.
+  double get aspect {
+    final swap = media.rotation % 180 != 0;
+    final w = swap ? media.height : media.width, h = swap ? media.width : media.height;
+    return (w > 0 && h > 0) ? w / h : 16 / 9;
+  }
+
+  OverlayItem clone() => OverlayItem.fromJson(toJson())..id = newId();
+
+  Map<String, dynamic> toJson() => {
+        'id': id, 'media': media.toJson(), 'start': startMs, 'in': inMs, 'out': outMs,
+        'x': x, 'y': y, 'size': size, 'opacity': opacity, 'volume': volume, 'muted': muted,
       };
+
+  factory OverlayItem.fromJson(Map m) => OverlayItem(MediaInfo.fromMap(m['media'] as Map),
+      id: m['id'] as String?, startMs: _i(m['start']), inMs: _i(m['in']), outMs: _i(m['out']))
+    ..x = _d(m['x'], 0.5)
+    ..y = _d(m['y'], 0.5)
+    ..size = _d(m['size'], 0.45)
+    ..opacity = _d(m['opacity'], 1)
+    ..volume = _d(m['volume'], 1)
+    ..muted = m['muted'] == true;
+}
+
+/// Music or a voice-over on the audio track.
+class AudioItem {
+  String id;
+  MediaInfo media;
+  String kind; // music | voice
+  int startMs, inMs, outMs;
+  double volume;
+  int fadeInMs = 0, fadeOutMs = 0;
+  bool loop;
+  bool duck = false; // lower this (music) while a voice-over plays
+
+  AudioItem(this.media, {required this.kind, this.startMs = 0, String? id, int? inMs, int? outMs, double? volume, bool? loop})
+      : id = id ?? newId(),
+        inMs = inMs ?? 0,
+        outMs = outMs ?? media.durationMs,
+        volume = volume ?? (kind == 'music' ? 0.8 : 1),
+        loop = loop ?? kind == 'music';
+
+  bool get isVoice => kind == 'voice';
+  int get pieceMs => math.max(1, outMs - inMs);
+
+  /// Where it ends on the timeline (looping music runs to the end of the video).
+  int endMs(int projectMs) => loop ? projectMs : math.min(projectMs, startMs + pieceMs);
+
+  AudioItem clone() => AudioItem.fromJson(toJson())..id = newId();
+
+  Map<String, dynamic> toJson() => {
+        'id': id, 'media': media.toJson(), 'kind': kind, 'start': startMs, 'in': inMs, 'out': outMs,
+        'volume': volume, 'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'loop': loop, 'duck': duck,
+      };
+
+  factory AudioItem.fromJson(Map m) => AudioItem(MediaInfo.fromMap(m['media'] as Map),
+      kind: (m['kind'] as String?) ?? 'music', id: m['id'] as String?, startMs: _i(m['start']),
+      inMs: _i(m['in']), outMs: m['out'] == null ? null : _i(m['out']),
+      volume: _d(m['volume'], 0.8), loop: m['loop'] == true)
+    ..fadeInMs = _i(m['fadeIn'])
+    ..fadeOutMs = _i(m['fadeOut'])
+    ..duck = m['duck'] == true;
 }
 
 const textStyles = ['outline', 'plain', 'box', 'banner', 'neon'];
 const textColors = [
   0xFFFFFFFF, 0xFF000000, 0xFFFFD60A, 0xFFFF453A, 0xFF32D74B, 0xFF0A84FF, 0xFFBF5AF2, 0xFFFF9F0A,
 ];
+const textAnimations = <String, String>{
+  'none': 'None', 'fade': 'Fade', 'pop': 'Pop', 'slideUp': 'Slide up', 'slideDown': 'Slide down',
+  'slideLeft': 'Slide left', 'slideRight': 'Slide right', 'zoom': 'Zoom',
+};
 
 class TextItem {
   String id;
@@ -126,6 +282,8 @@ class TextItem {
   int color = 0xFFFFFFFF;
   String style = 'outline';
   bool bold = true;
+  String animIn = 'none', animOut = 'none';
+  int animMs = 400;
 
   TextItem(this.text, {required this.startMs, required this.endMs, String? id}) : id = id ?? newId();
 
@@ -134,30 +292,58 @@ class TextItem {
   Map<String, dynamic> toJson() => {
         'id': id, 'text': text, 'start': startMs, 'end': endMs, 'x': x, 'y': y,
         'size': size, 'color': color, 'style': style, 'bold': bold,
+        'animIn': animIn, 'animOut': animOut, 'animMs': animMs,
       };
 
   factory TextItem.fromJson(Map m) => TextItem(m['text'] as String,
-      id: m['id'] as String?, startMs: (m['start'] as num).toInt(), endMs: (m['end'] as num).toInt())
-    ..x = (m['x'] as num).toDouble()
-    ..y = (m['y'] as num).toDouble()
-    ..size = (m['size'] as num).toDouble()
-    ..color = (m['color'] as num).toInt()
-    ..style = m['style'] as String
-    ..bold = m['bold'] == true;
+      id: m['id'] as String?, startMs: _i(m['start']), endMs: _i(m['end']))
+    ..x = _d(m['x'], 0.5)
+    ..y = _d(m['y'], 0.8)
+    ..size = _d(m['size'], 0.07)
+    ..color = _i(m['color'], 0xFFFFFFFF)
+    ..style = (m['style'] as String?) ?? 'outline'
+    ..bold = m['bold'] != false
+    ..animIn = (m['animIn'] as String?) ?? 'none'
+    ..animOut = (m['animOut'] as String?) ?? 'none'
+    ..animMs = _i(m['animMs'], 400);
 }
 
-class Music {
-  MediaInfo media;
-  int inMs = 0;
-  double volume = 0.8;
-  bool loop = true;
-  Music(this.media);
+/// How an animated text looks at [timeMs]: opacity, scale and offset (fractions of the frame).
+({double opacity, double scale, double dx, double dy}) textAnimAt(TextItem t, int timeMs) {
+  var opacity = 1.0, scale = 1.0, dx = 0.0, dy = 0.0;
+  final len = math.max(1, t.endMs - t.startMs);
+  final d = math.min(t.animMs, len ~/ 2).toDouble();
+  void apply(String kind, double p /* 0 = hidden .. 1 = shown */) {
+    final e = 1 - math.pow(1 - p.clamp(0.0, 1.0), 3).toDouble(); // ease out
+    switch (kind) {
+      case 'fade':
+        opacity *= e;
+      case 'pop':
+        opacity *= math.min(1, p * 3);
+        scale *= p >= 1 ? 1 : 0.4 + 0.6 * e + 0.12 * math.sin(math.pi * e);
+      case 'zoom':
+        opacity *= e;
+        scale *= 1.6 - 0.6 * e;
+      case 'slideUp':
+        opacity *= e;
+        dy += 0.12 * (1 - e);
+      case 'slideDown':
+        opacity *= e;
+        dy -= 0.12 * (1 - e);
+      case 'slideLeft':
+        opacity *= e;
+        dx += 0.15 * (1 - e);
+      case 'slideRight':
+        opacity *= e;
+        dx -= 0.15 * (1 - e);
+    }
+  }
 
-  Map<String, dynamic> toJson() => {'media': media.toJson(), 'in': inMs, 'volume': volume, 'loop': loop};
-  factory Music.fromJson(Map m) => Music(MediaInfo.fromMap(m['media'] as Map))
-    ..inMs = (m['in'] as num?)?.toInt() ?? 0
-    ..volume = (m['volume'] as num?)?.toDouble() ?? 0.8
-    ..loop = m['loop'] != false;
+  if (d > 0) {
+    if (t.animIn != 'none') apply(t.animIn, (timeMs - t.startMs) / d);
+    if (t.animOut != 'none') apply(t.animOut, (t.endMs - timeMs) / d);
+  }
+  return (opacity: opacity, scale: scale, dx: dx, dy: dy);
 }
 
 /// Frame shapes offered in the Canvas tool: name -> width / height (null = like the first clip).
@@ -171,32 +357,50 @@ class Project {
   String name;
   DateTime updated;
   List<Segment> segments = [];
+  List<OverlayItem> overlays = [];
   List<TextItem> texts = [];
-  Music? music;
+  List<AudioItem> audios = [];
   String aspect = 'original';
   String resolution = 'original';
+  String background = 'black'; // black | blur (behind clips that don't fill the frame)
 
   Project({String? id, required this.name, DateTime? updated})
       : id = id ?? newId(),
         updated = updated ?? DateTime.now();
 
-  int get durationMs => segments.fold(0, (a, s) => a + s.lengthMs);
-
-  int startOf(int index) {
-    var t = 0;
-    for (var i = 0; i < index; i++) {
-      t += segments[i].lengthMs;
-    }
-    return t;
+  /// Overlap with the next clip (the transition), clamped to half of either clip.
+  int transitionAfter(int i) {
+    if (i < 0 || i >= segments.length - 1) return 0;
+    final s = segments[i];
+    if (s.transition == 'none') return 0;
+    return math.min(s.transitionMs, math.min(s.lengthMs, segments[i + 1].lengthMs) ~/ 2);
   }
+
+  bool get hasTransitions => [for (var i = 0; i < segments.length - 1; i++) transitionAfter(i)].any((t) => t > 0);
+
+  List<int> starts() {
+    final out = <int>[];
+    var t = 0;
+    for (var i = 0; i < segments.length; i++) {
+      out.add(t);
+      t += segments[i].lengthMs - transitionAfter(i);
+    }
+    return out;
+  }
+
+  int get durationMs {
+    if (segments.isEmpty) return 0;
+    return starts().last + segments.last.lengthMs;
+  }
+
+  int startOf(int index) => index <= 0 ? 0 : starts()[math.min(index, segments.length - 1)];
 
   /// The segment under [ms] and the time inside it.
   (int, int) locate(int ms) {
-    var t = 0;
+    final st = starts();
     for (var i = 0; i < segments.length; i++) {
-      final len = segments[i].lengthMs;
-      if (ms < t + len || i == segments.length - 1) return (i, (ms - t).clamp(0, len));
-      t += len;
+      final end = st[i] + segments[i].lengthMs - transitionAfter(i);
+      if (ms < end || i == segments.length - 1) return (i, (ms - st[i]).clamp(0, segments[i].lengthMs));
     }
     return (-1, 0);
   }
@@ -228,49 +432,35 @@ class Project {
     return ratio < 1 ? (even(short.toDouble()), even(short / ratio)) : (even(short * ratio), even(short.toDouble()));
   }
 
-  bool get isOriginalFrame => aspect == 'original' && resolution == 'original';
-
-  int get musicEndMs {
-    final m = music;
-    if (m == null) return 0;
-    return m.loop ? durationMs : math.min(durationMs, m.media.durationMs - m.inMs);
-  }
-
   Map<String, dynamic> toJson() => {
-        'version': 1, 'id': id, 'name': name, 'updated': updated.toIso8601String(),
+        'version': 2, 'id': id, 'name': name, 'updated': updated.toIso8601String(),
         'segments': segments.map((s) => s.toJson()).toList(),
+        'overlays': overlays.map((o) => o.toJson()).toList(),
         'texts': texts.map((t) => t.toJson()).toList(),
-        'music': music?.toJson(), 'aspect': aspect, 'resolution': resolution,
+        'audios': audios.map((a) => a.toJson()).toList(),
+        'aspect': aspect, 'resolution': resolution, 'background': background,
       };
 
-  factory Project.fromJson(Map m) => Project(
-      id: m['id'] as String, name: m['name'] as String, updated: DateTime.tryParse(m['updated'] as String? ?? ''))
-    ..segments = [for (final s in (m['segments'] as List? ?? [])) Segment.fromJson(s as Map)]
-    ..texts = [for (final t in (m['texts'] as List? ?? [])) TextItem.fromJson(t as Map)]
-    ..music = m['music'] == null ? null : Music.fromJson(m['music'] as Map)
-    ..aspect = (m['aspect'] as String?) ?? 'original'
-    ..resolution = (m['resolution'] as String?) ?? 'original';
+  factory Project.fromJson(Map m) {
+    final p = Project(
+        id: m['id'] as String, name: m['name'] as String, updated: DateTime.tryParse(m['updated'] as String? ?? ''))
+      ..segments = [for (final s in (m['segments'] as List? ?? [])) Segment.fromJson(s as Map)]
+      ..overlays = [for (final o in (m['overlays'] as List? ?? [])) OverlayItem.fromJson(o as Map)]
+      ..texts = [for (final t in (m['texts'] as List? ?? [])) TextItem.fromJson(t as Map)]
+      ..audios = [for (final a in (m['audios'] as List? ?? [])) AudioItem.fromJson(a as Map)]
+      ..aspect = (m['aspect'] as String?) ?? 'original'
+      ..resolution = (m['resolution'] as String?) ?? 'original'
+      ..background = (m['background'] as String?) ?? 'black';
+    final old = m['music']; // version 1 had a single music track
+    if (old is Map && p.audios.isEmpty) {
+      p.audios.add(AudioItem(MediaInfo.fromMap(old['media'] as Map),
+          kind: 'music', inMs: _i(old['in']), volume: _d(old['volume'], 0.8), loop: old['loop'] != false));
+    }
+    return p;
+  }
 
   String encode() => jsonEncode(toJson());
   Project copy() => Project.fromJson(jsonDecode(encode()) as Map);
-
-  /// Engine format. [texts] are already-rendered PNGs (export only).
-  String spec(int w, int h, {List<Map<String, dynamic>> texts = const [], bool original = false}) {
-    final m = music;
-    final dur = durationMs;
-    return jsonEncode({
-      'w': w, 'h': h, 'original': original,
-      'segments': segments.map((s) => s.spec()).toList(),
-      'texts': texts,
-      'music': m == null || dur == 0
-          ? null
-          : {
-              'uri': m.media.uri, 'in': m.inMs, 'media': m.media.durationMs,
-              'out': m.loop ? m.media.durationMs : math.min(m.media.durationMs, m.inMs + dur),
-              'volume': m.volume, 'loop': m.loop,
-            },
-    });
-  }
 }
 
 String formatTime(int ms, {bool tenths = false}) {

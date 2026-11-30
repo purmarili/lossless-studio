@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
+import 'spec.dart';
 
 class TextLayout {
   final TextPainter fill;
@@ -98,7 +99,7 @@ Future<Map<String, dynamic>> renderTextPng(TextItem t, int frameW, String dir) a
   img.dispose();
   final f = File('$dir/text_${t.id}_$frameW.png');
   await f.writeAsBytes(Uint8List.fromList(png), flush: true);
-  return {'png': f.path, 'start': t.startMs, 'end': t.endMs, 'x': t.x, 'y': t.y, 'wf': w / frameW};
+  return textSpec(t, f.path, w / frameW);
 }
 
 /// Live text layer over the preview.
@@ -115,7 +116,24 @@ class TextLayerPainter extends CustomPainter {
       if (!visible && t.id != selectedId) continue;
       final l = layoutText(t, size.width);
       final c = Offset(t.x * size.width, t.y * size.height);
-      if (visible) paintText(canvas, l, t, c);
+      if (visible) {
+        final a = textAnimAt(t, timeMs);
+        if (a.opacity > 0.001) {
+          final ac = c + Offset(a.dx * size.width, a.dy * size.height);
+          canvas.save();
+          canvas.translate(ac.dx, ac.dy);
+          canvas.scale(a.scale);
+          canvas.translate(-ac.dx, -ac.dy);
+          if (a.opacity < 0.999) {
+            canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, a.opacity));
+            paintText(canvas, l, t, ac);
+            canvas.restore();
+          } else {
+            paintText(canvas, l, t, ac);
+          }
+          canvas.restore();
+        }
+      }
       if (t.id == selectedId) {
         final r = Rect.fromCenter(center: c, width: l.box.width, height: l.box.height);
         canvas.drawRect(

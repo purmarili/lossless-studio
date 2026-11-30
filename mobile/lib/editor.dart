@@ -9,6 +9,7 @@ import 'engine.dart';
 import 'main.dart' show surface, askText;
 import 'model.dart';
 import 'sheets.dart';
+import 'spec.dart';
 import 'store.dart';
 import 'text_paint.dart';
 import 'timeline.dart';
@@ -31,7 +32,10 @@ class EditorScreenState extends State<EditorScreen> {
   StreamSubscription? _events;
   Timer? _previewTimer, _saveTimer;
   String? _previewError;
+  double? _proxyProgress; // rendering the preview of transitions / overlays
   bool _importing = false; // picking/copying media (iOS copies picked files into the app)
+  String? busy; // long task message (e.g. reversing)
+  double busyProgress = 0;
 
   // Undo history: encoded project states.
   final _history = <String>[];
@@ -82,6 +86,13 @@ class EditorScreenState extends State<EditorScreen> {
         setState(() => _previewError = e['message'] as String?);
       case 'ready':
         if (_previewError != null) setState(() => _previewError = null);
+      case 'proxyProgress':
+        setState(() => _proxyProgress = (e['progress'] as num).toDouble());
+      case 'proxyReady':
+      case 'proxyFailed':
+        if (_proxyProgress != null) setState(() => _proxyProgress = null);
+      case 'reverseProgress':
+        setState(() => busyProgress = (e['progress'] as num).toDouble());
     }
   }
 
@@ -102,7 +113,7 @@ class EditorScreenState extends State<EditorScreen> {
       if (!mounted) return;
       final (w, h) = previewSize;
       position = position.clamp(0, math.max(0, project.durationMs - 1));
-      Engine.previewSet(project.spec(w, h), w, h, position, play: play);
+      Engine.previewSet(buildSpec(project, w, h), w, h, position, play: play);
     }
 
     if (now) {
@@ -126,7 +137,7 @@ class EditorScreenState extends State<EditorScreen> {
     setState(() => playing = !playing);
   }
 
-  void _seek(int ms) {
+  void seekTo(int ms) {
     _pendingSeek = ms;
     if (_seeking) return;
     _seeking = true;
@@ -150,7 +161,7 @@ class EditorScreenState extends State<EditorScreen> {
       Engine.scrubbing(true);
     }
     setState(() => position = ms);
-    _seek(ms);
+    seekTo(ms);
     if (!dragging) {
       _scrubbing = false;
       Engine.scrubbing(false);
@@ -163,6 +174,7 @@ class EditorScreenState extends State<EditorScreen> {
 
   /// Records the current state as an undo step, refreshes the preview and autosaves.
   void commit({bool preview = true}) {
+    _clampItems();
     final s = project.encode();
     if (_history[_historyIndex] != s) {
       _history.removeRange(_historyIndex + 1, _history.length);
@@ -193,24 +205,47 @@ class EditorScreenState extends State<EditorScreen> {
     Store.save(project);
   }
 
-  bool get canUndo => _historyIndex > 0;
+  bool get _dirty => _history[_historyIndex] != project.encode();
+  bool get canUndo => _historyIndex > 0 || _dirty;
   bool get canRedo => _historyIndex < _history.length - 1;
+
+  void undo() {
+    // An edit that was never recorded (e.g. an interrupted gesture) is undone first.
+    _restore(_dirty ? _historyIndex : _historyIndex - 1);
+  }
 
   void _validateSelection() {
     final s = selection;
     final ok = switch (s.kind) {
       Sel.segment => project.segments.any((x) => x.id == s.id),
       Sel.text => project.texts.any((x) => x.id == s.id),
-      Sel.music => project.music != null,
+      Sel.overlay => project.overlays.any((x) => x.id == s.id),
+      Sel.audio => project.audios.any((x) => x.id == s.id),
       Sel.none => true,
     };
     if (!ok) selection = Selection.none;
+  }
+
+  /// Keeps text, overlays and audio inside the video after it got shorter.
+  void _clampItems() {
+    final d = project.durationMs;
+    if (d <= 0) return;
+    project.texts.removeWhere((t) => t.startMs >= d);
+    for (final t in project.texts) {
+      t.endMs = math.min(t.endMs, math.max(d, t.startMs + 300));
+    }
+    project.overlays.removeWhere((o) => o.startMs >= d);
+    project.audios.removeWhere((a) => a.startMs >= d);
   }
 
   Segment? get selectedSegment =>
       selection.kind == Sel.segment ? project.segments.where((s) => s.id == selection.id).firstOrNull : null;
   TextItem? get selectedText =>
       selection.kind == Sel.text ? project.texts.where((t) => t.id == selection.id).firstOrNull : null;
+  OverlayItem? get selectedOverlay =>
+      selection.kind == Sel.overlay ? project.overlays.where((o) => o.id == selection.id).firstOrNull : null;
+  AudioItem? get selectedAudio =>
+      selection.kind == Sel.audio ? project.audios.where((a) => a.id == selection.id).firstOrNull : null;
 
   void toast(String msg) {
     ScaffoldMessenger.of(context)
@@ -218,24 +253,42 @@ class EditorScreenState extends State<EditorScreen> {
       ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 2), behavior: SnackBarBehavior.floating));
   }
 
-  void select(Selection s) {
-    setState(() => selection = s);
+  void select(Selection s) => setState(() => selection = s);
+
+  /// Runs a long native task with a progress overlay.
+  Future<T?> runBusy<T>(String message, Future<T> Function() task) async {
+    if (playing) togglePlay();
+    setState(() {
+      busy = message;
+      busyProgress = 0;
+    });
+    try {
+      return await task();
+    } catch (e) {
+      if (mounted) toast('$message failed: $e');
+      return null;
+    } finally {
+      if (mounted) setState(() => busy = null);
+    }
+  }
+
+  Future<List<MediaInfo>> _pick() async {
+    if (_importing) return const [];
+    setState(() => _importing = true);
+    try {
+      return await Engine.pickMedia();
+    } catch (e) {
+      if (mounted) toast('Could not add media: $e');
+      return const [];
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
   }
 
   // Media ------------------------------------------------------------------------------------------
 
   Future<void> addMedia() async {
-    if (_importing) return;
-    setState(() => _importing = true);
-    List<MediaInfo> media;
-    try {
-      media = await Engine.pickMedia();
-    } catch (e) {
-      if (mounted) toast('Could not add media: $e');
-      return;
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
+    final media = await _pick();
     if (media.isEmpty || !mounted) return;
     final segs = [for (final m in media) Segment(m)];
     var at = project.segments.length;
@@ -250,6 +303,24 @@ class EditorScreenState extends State<EditorScreen> {
     toast('Added ${segs.length} item${segs.length == 1 ? '' : 's'}');
   }
 
+  Future<void> addOverlay() async {
+    if (project.segments.isEmpty) return;
+    final media = await _pick();
+    if (media.isEmpty || !mounted) return;
+    final d = project.durationMs;
+    final int start = position.clamp(0, math.max(0, d - 500));
+    OverlayItem? last;
+    for (final m in media) {
+      final o = OverlayItem(m, startMs: start);
+      o.outMs = o.inMs + math.max(300, math.min(o.lengthMs, d - start));
+      project.overlays.add(o);
+      last = o;
+    }
+    selection = Selection(Sel.overlay, last!.id);
+    commit();
+    toast('Drag the picture on the preview to move it; pinch to resize');
+  }
+
   void split() {
     if (project.segments.isEmpty) return;
     final (i, local) = project.locate(position);
@@ -258,7 +329,13 @@ class EditorScreenState extends State<EditorScreen> {
       toast('Move the playhead inside a clip to split it');
       return;
     }
-    final b = s.clone();
+    final b = s.clone()
+      ..fadeInMs = 0
+      ..audioFadeInMs = 0;
+    s
+      ..transition = 'none'
+      ..fadeOutMs = 0
+      ..audioFadeOutMs = 0;
     if (s.isImage) {
       b.inMs = 0;
       b.outMs = s.lengthMs - local;
@@ -273,16 +350,62 @@ class EditorScreenState extends State<EditorScreen> {
     commit();
   }
 
+  Future<void> freezeFrame() async {
+    if (project.segments.isEmpty) return;
+    final (i, local) = project.locate(position);
+    final s = project.segments[i];
+    final info = await runBusy('Freeze frame', () => Engine.freezeFrame(s.media.uri, s.srcAt(math.min(local, s.lengthMs - 1))));
+    if (info == null || !mounted) return;
+    final freeze = Segment(info);
+    var at = i + 1;
+    if (local > minClipMs && s.lengthMs - local > minClipMs) {
+      split(); // splits clip i at the playhead
+      at = i + 1;
+    } else if (local <= minClipMs) {
+      at = i;
+    }
+    project.segments.insert(at, freeze);
+    selection = Selection(Sel.segment, freeze.id);
+    commit();
+    toast('Added a 3-second freeze frame');
+  }
+
+  Future<void> reverseSelected() async {
+    final s = selectedSegment;
+    if (s == null || s.isImage) return;
+    if (s.isReversed) {
+      final r = s.reversedFrom!;
+      s
+        ..media = MediaInfo.fromMap(r['media'] as Map)
+        ..inMs = (r['in'] as num).toInt()
+        ..outMs = (r['out'] as num).toInt()
+        ..reversedFrom = null;
+      commit();
+      toast('Clip plays forwards again');
+      return;
+    }
+    final info = await runBusy('Reversing', () => Engine.reverse(s.media.uri, s.inMs, s.outMs));
+    if (info == null || !mounted) return;
+    s
+      ..reversedFrom = {'media': s.media.toJson(), 'in': s.inMs, 'out': s.outMs}
+      ..media = info
+      ..inMs = 0
+      ..outMs = info.durationMs;
+    commit();
+    toast('Reversed (sound is muted in reversed clips)');
+  }
+
   void deleteSelected() {
     switch (selection.kind) {
       case Sel.segment:
         project.segments.removeWhere((s) => s.id == selection.id);
         position = position.clamp(0, math.max(0, project.durationMs - 1));
-        _clampTexts();
       case Sel.text:
         project.texts.removeWhere((t) => t.id == selection.id);
-      case Sel.music:
-        project.music = null;
+      case Sel.overlay:
+        project.overlays.removeWhere((o) => o.id == selection.id);
+      case Sel.audio:
+        project.audios.removeWhere((a) => a.id == selection.id);
       case Sel.none:
         return;
     }
@@ -291,73 +414,116 @@ class EditorScreenState extends State<EditorScreen> {
   }
 
   void duplicateSelected() {
-    if (selection.kind == Sel.segment) {
-      final i = project.segments.indexWhere((s) => s.id == selection.id);
-      if (i < 0) return;
-      final c = project.segments[i].clone();
-      project.segments.insert(i + 1, c);
-      selection = Selection(Sel.segment, c.id);
-    } else if (selection.kind == Sel.text) {
-      final t = selectedText;
-      if (t == null) return;
-      final c = t.clone()..y = (t.y + 0.08).clamp(0.05, 0.95);
-      project.texts.add(c);
-      selection = Selection(Sel.text, c.id);
+    switch (selection.kind) {
+      case Sel.segment:
+        final i = project.segments.indexWhere((s) => s.id == selection.id);
+        if (i < 0) return;
+        final c = project.segments[i].clone();
+        project.segments.insert(i + 1, c);
+        selection = Selection(Sel.segment, c.id);
+      case Sel.text:
+        final t = selectedText!;
+        final c = t.clone()..y = (t.y + 0.08).clamp(0.05, 0.95);
+        project.texts.add(c);
+        selection = Selection(Sel.text, c.id);
+      case Sel.overlay:
+        final o = selectedOverlay!;
+        final c = o.clone()
+          ..x = (o.x + 0.06).clamp(0.0, 1.0)
+          ..y = (o.y + 0.06).clamp(0.0, 1.0);
+        project.overlays.add(c);
+        selection = Selection(Sel.overlay, c.id);
+      case Sel.audio:
+        final a = selectedAudio!;
+        final c = a.clone()
+          ..startMs = a.endMs(project.durationMs)
+          ..loop = false;
+        project.audios.add(c);
+        selection = Selection(Sel.audio, c.id);
+      case Sel.none:
+        return;
     }
     commit();
   }
 
-  void _clampTexts() {
-    final d = project.durationMs;
-    project.texts.removeWhere((t) => t.startMs >= d && d > 0);
-    for (final t in project.texts) {
-      t.endMs = math.min(t.endMs, math.max(d, t.startMs + 500));
-    }
-  }
-
-  void onTrimSegment(String id, String side, double deltaMs, bool done) {
-    final s = project.segments.where((x) => x.id == id).firstOrNull;
-    if (s == null) return;
+  void onDrag(Sel kind, String id, String side, double deltaMs, bool done) {
     if (done) {
-      _clampTexts();
-      commit();
-      final i = project.segments.indexOf(s);
-      position = side == 'in' ? project.startOf(i) : project.startOf(i) + s.lengthMs - 1;
-      _refreshPreview(now: true);
-      return;
-    }
-    final srcDelta = s.isImage ? deltaMs : deltaMs * s.speed;
-    setState(() {
-      if (side == 'in') {
-        if (s.isImage) {
-          s.outMs = (s.outMs - srcDelta).round().clamp(s.inMs + 300, s.maxOutMs);
-        } else {
-          s.inMs = (s.inMs + srcDelta).round().clamp(0, s.outMs - minClipMs);
+      if (kind == Sel.segment) {
+        commit();
+        final i = project.segments.indexWhere((s) => s.id == id);
+        if (i >= 0) {
+          final s = project.segments[i];
+          position = side == 'in' ? project.startOf(i) : project.startOf(i) + s.lengthMs - 1;
+          _refreshPreview(now: true);
         }
       } else {
-        s.outMs = (s.outMs + srcDelta).round().clamp(s.inMs + (s.isImage ? 300 : minClipMs), s.maxOutMs);
+        commit(preview: kind != Sel.text);
       }
-    });
-  }
-
-  void onTrimText(String id, String side, double deltaMs, bool done) {
-    final t = project.texts.where((x) => x.id == id).firstOrNull;
-    if (t == null) return;
-    if (done) {
-      commit(preview: false);
       return;
     }
-    final d = math.max(project.durationMs, 500);
+    final total = math.max(project.durationMs, 500);
     final dm = deltaMs.round();
     setState(() {
-      if (side == 'in') {
-        t.startMs = (t.startMs + dm).clamp(0, t.endMs - 300);
-      } else if (side == 'out') {
-        t.endMs = (t.endMs + dm).clamp(t.startMs + 300, d);
-      } else {
-        final len = t.endMs - t.startMs;
-        t.startMs = (t.startMs + dm).clamp(0, math.max(0, d - len));
-        t.endMs = t.startMs + len;
+      switch (kind) {
+        case Sel.segment:
+          final s = project.segments.where((x) => x.id == id).firstOrNull;
+          if (s == null) return;
+          final srcDelta = s.isImage ? deltaMs : deltaMs * s.speed;
+          if (side == 'in') {
+            if (s.isImage) {
+              s.outMs = (s.outMs - srcDelta).round().clamp(s.inMs + 300, s.maxOutMs);
+            } else {
+              s.inMs = (s.inMs + srcDelta).round().clamp(0, s.outMs - minClipMs);
+            }
+          } else {
+            s.outMs = (s.outMs + srcDelta).round().clamp(s.inMs + (s.isImage ? 300 : minClipMs), s.maxOutMs);
+          }
+        case Sel.text:
+          final t = project.texts.where((x) => x.id == id).firstOrNull;
+          if (t == null) return;
+          if (side == 'in') {
+            t.startMs = (t.startMs + dm).clamp(0, t.endMs - 300);
+          } else if (side == 'out') {
+            t.endMs = (t.endMs + dm).clamp(t.startMs + 300, total);
+          } else {
+            final len = t.endMs - t.startMs;
+            t.startMs = (t.startMs + dm).clamp(0, math.max(0, total - len));
+            t.endMs = t.startMs + len;
+          }
+        case Sel.overlay:
+          final o = project.overlays.where((x) => x.id == id).firstOrNull;
+          if (o == null) return;
+          if (side == 'in') {
+            final d = math.max(dm.clamp(-o.inMs, o.lengthMs - 300), -o.startMs);
+            o.startMs += d;
+            if (o.isImage) {
+              o.outMs -= d;
+            } else {
+              o.inMs += d;
+            }
+          } else if (side == 'out') {
+            o.outMs = (o.outMs + dm).clamp(o.inMs + 300, o.maxOutMs);
+          } else {
+            o.startMs = (o.startMs + dm).clamp(0, math.max(0, total - 300));
+          }
+        case Sel.audio:
+          final a = project.audios.where((x) => x.id == id).firstOrNull;
+          if (a == null) return;
+          if (side == 'in') {
+            final d = math.max(math.max(dm, -a.inMs), -a.startMs).clamp(-a.inMs, a.pieceMs - 300);
+            a.startMs += d;
+            a.inMs += d;
+          } else if (side == 'out') {
+            if (a.loop) {
+              a.loop = false;
+              a.outMs = a.inMs + math.min(a.pieceMs, total - a.startMs);
+            }
+            a.outMs = (a.outMs + dm).clamp(a.inMs + 300, a.media.durationMs);
+          } else {
+            a.startMs = (a.startMs + dm).clamp(0, math.max(0, total - 300));
+          }
+        case Sel.none:
+          break;
       }
     });
   }
@@ -386,7 +552,7 @@ class EditorScreenState extends State<EditorScreen> {
     commit(preview: false);
   }
 
-  // Music --------------------------------------------------------------------------------------------
+  // Audio --------------------------------------------------------------------------------------------
 
   Future<void> addMusic() async {
     if (project.segments.isEmpty) return;
@@ -396,8 +562,32 @@ class EditorScreenState extends State<EditorScreen> {
       toast('That file has no sound Lossless Studio can read');
       return;
     }
-    project.music = Music(m);
-    selection = const Selection(Sel.music);
+    final hasMusic = project.audios.any((a) => !a.isVoice);
+    final a = AudioItem(m, kind: 'music', startMs: hasMusic ? position : 0, loop: !hasMusic)
+      ..duck = project.audios.any((x) => x.isVoice);
+    project.audios.add(a);
+    selection = Selection(Sel.audio, a.id);
+    commit();
+  }
+
+  Future<void> replaceMusic(AudioItem a) async {
+    final m = await Engine.pickAudio();
+    if (m == null || !mounted) return;
+    a
+      ..media = m
+      ..inMs = 0
+      ..outMs = m.durationMs;
+    commit();
+  }
+
+  /// Adds a recorded voice-over at [startMs]; music is turned down under it.
+  void addVoice(MediaInfo m, int startMs) {
+    final a = AudioItem(m, kind: 'voice', startMs: startMs, loop: false);
+    project.audios.add(a);
+    for (final x in project.audios) {
+      if (!x.isVoice) x.duck = true;
+    }
+    selection = Selection(Sel.audio, a.id);
     commit();
   }
 
@@ -423,8 +613,7 @@ class EditorScreenState extends State<EditorScreen> {
             ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2))
             : null,
         actions: [
-          IconButton(
-              tooltip: 'Undo', icon: const Icon(Icons.undo), onPressed: canUndo ? () => _restore(_historyIndex - 1) : null),
+          IconButton(tooltip: 'Undo', icon: const Icon(Icons.undo), onPressed: canUndo ? undo : null),
           IconButton(
               tooltip: 'Redo', icon: const Icon(Icons.redo), onPressed: canRedo ? () => _restore(_historyIndex + 1) : null),
           Padding(
@@ -438,35 +627,75 @@ class EditorScreenState extends State<EditorScreen> {
           ),
         ],
       ),
-      body: SafeArea(
-        top: false,
-        child: Column(children: [
-          Expanded(child: _preview()),
-          _transport(),
-          SizedBox(
-            height: timelineHeight,
-            child: project.segments.isEmpty
-                ? Center(
-                    child: FilledButton.icon(onPressed: addMedia, icon: const Icon(Icons.add), label: const Text('Add videos or photos')),
-                  )
-                : Timeline(
-                    project: project,
-                    positionMs: position,
-                    pxPerMs: pxPerMs,
-                    selection: selection,
-                    onScrub: _onScrub,
-                    onSelect: select,
-                    onZoom: (z) => setState(() => pxPerMs = z),
-                    onAdd: addMedia,
-                    onTrimSegment: onTrimSegment,
-                    onTrimText: onTrimText,
+      body: Stack(children: [
+        SafeArea(
+          top: false,
+          child: Column(children: [
+            Expanded(child: _preview()),
+            _transport(),
+            SizedBox(
+              height: project.segments.isEmpty ? 140 : timelineHeightFor(project),
+              child: project.segments.isEmpty
+                  ? Center(
+                      child: FilledButton.icon(onPressed: addMedia, icon: const Icon(Icons.add), label: const Text('Add videos or photos')),
+                    )
+                  : Timeline(
+                      project: project,
+                      positionMs: position,
+                      pxPerMs: pxPerMs,
+                      selection: selection,
+                      onScrub: _onScrub,
+                      onSelect: select,
+                      onZoom: (z) => setState(() => pxPerMs = z),
+                      onAdd: addMedia,
+                      onDrag: onDrag,
+                      onTransition: (i) => showTransitionSheet(this, i),
+                    ),
+            ),
+            const SizedBox(height: 4),
+            _toolbar(),
+          ]),
+        ),
+        if (busy != null)
+          Positioned.fill(
+            child: ColoredBox(
+              color: Colors.black54,
+              child: Center(
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: SizedBox(
+                      width: 220,
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text('$busy…', style: const TextStyle(fontSize: 16)),
+                        const SizedBox(height: 12),
+                        LinearProgressIndicator(value: busyProgress > 0 ? busyProgress : null),
+                      ]),
+                    ),
                   ),
+                ),
+              ),
+            ),
           ),
-          const SizedBox(height: 4),
-          _toolbar(),
-        ]),
-      ),
+      ]),
     );
+  }
+
+  // Preview gestures move/resize the selected text or picture-in-picture layer.
+  Object? _gestureTarget;
+  double _gestureStartSize = 0;
+
+  Rect _overlayRect(OverlayItem o, Size frame) {
+    final w = o.size * frame.width, h = w / o.aspect;
+    return Rect.fromCenter(center: Offset(o.x * frame.width, o.y * frame.height), width: w, height: h);
+  }
+
+  OverlayItem? _overlayAt(Offset p, Size frame) {
+    for (final o in project.overlays.reversed) {
+      if (position < o.startMs || position >= o.endMs) continue;
+      if (_overlayRect(o, frame).inflate(8).contains(p)) return o;
+    }
+    return null;
   }
 
   Widget _preview() {
@@ -483,9 +712,12 @@ class EditorScreenState extends State<EditorScreen> {
               behavior: HitTestBehavior.opaque,
               onTapUp: (d) {
                 final t = textAt(project.texts, position, d.localPosition, frame);
+                final o = t == null ? _overlayAt(d.localPosition, frame) : null;
                 if (t != null) {
                   select(Selection(Sel.text, t.id));
-                } else if (selection.kind == Sel.text) {
+                } else if (o != null) {
+                  select(Selection(Sel.overlay, o.id));
+                } else if (selection.kind == Sel.text || selection.kind == Sel.overlay) {
                   select(Selection.none);
                 } else {
                   togglePlay();
@@ -499,24 +731,39 @@ class EditorScreenState extends State<EditorScreen> {
                 }
               },
               onScaleStart: (d) {
-                _gestureText = textAt(project.texts, position, d.localFocalPoint, frame) ?? selectedText;
-                if (_gestureText != null) {
-                  _gestureStartSize = _gestureText!.size;
-                  if (!selection.isText(_gestureText!.id)) select(Selection(Sel.text, _gestureText!.id));
+                Object? target = textAt(project.texts, position, d.localFocalPoint, frame);
+                target ??= _overlayAt(d.localFocalPoint, frame);
+                target ??= selectedText ?? selectedOverlay;
+                _gestureTarget = target;
+                if (target is TextItem) {
+                  _gestureStartSize = target.size;
+                  if (!selection.isText(target.id)) select(Selection(Sel.text, target.id));
+                } else if (target is OverlayItem) {
+                  _gestureStartSize = target.size;
+                  if (!selection.isOverlay(target.id)) select(Selection(Sel.overlay, target.id));
                 }
               },
               onScaleUpdate: (d) {
-                final t = _gestureText;
+                final t = _gestureTarget;
                 if (t == null) return;
                 setState(() {
-                  t.x = (t.x + d.focalPointDelta.dx / frame.width).clamp(0.0, 1.0);
-                  t.y = (t.y + d.focalPointDelta.dy / frame.height).clamp(0.0, 1.0);
-                  if (d.pointerCount > 1) t.size = (_gestureStartSize * d.scale).clamp(0.02, 0.3);
+                  final dx = d.focalPointDelta.dx / frame.width, dy = d.focalPointDelta.dy / frame.height;
+                  if (t is TextItem) {
+                    t.x = (t.x + dx).clamp(0.0, 1.0);
+                    t.y = (t.y + dy).clamp(0.0, 1.0);
+                    if (d.pointerCount > 1) t.size = (_gestureStartSize * d.scale).clamp(0.02, 0.3);
+                  } else if (t is OverlayItem) {
+                    t.x = (t.x + dx).clamp(0.0, 1.0);
+                    t.y = (t.y + dy).clamp(0.0, 1.0);
+                    if (d.pointerCount > 1) t.size = (_gestureStartSize * d.scale).clamp(0.1, 1.0);
+                  }
                 });
               },
               onScaleEnd: (_) {
-                if (_gestureText != null) commit(preview: false);
-                _gestureText = null;
+                final t = _gestureTarget;
+                _gestureTarget = null;
+                if (t is TextItem) commit(preview: false);
+                if (t is OverlayItem) commit();
               },
               child: Stack(fit: StackFit.expand, children: [
                 if (_texture != null && project.segments.isNotEmpty)
@@ -524,6 +771,19 @@ class EditorScreenState extends State<EditorScreen> {
                 else
                   const ColoredBox(color: Colors.black),
                 CustomPaint(painter: TextLayerPainter(project.texts, position, selection.kind == Sel.text ? selection.id : null)),
+                if (selectedOverlay != null)
+                  CustomPaint(painter: _BoxPainter(_overlayRect(selectedOverlay!, frame))),
+                if (_proxyProgress != null)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+                      child: Text('Preparing transitions & layers ${(_proxyProgress! * 100).round()}%',
+                          style: const TextStyle(fontSize: 11, color: Colors.white)),
+                    ),
+                  ),
                 if (_previewError != null)
                   Center(
                     child: Container(
@@ -541,9 +801,6 @@ class EditorScreenState extends State<EditorScreen> {
       ),
     );
   }
-
-  TextItem? _gestureText;
-  double _gestureStartSize = 0.07;
 
   Widget _transport() {
     return SizedBox(
@@ -575,17 +832,24 @@ class EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  Widget _toolbar() {
-    final List<_Tool> tools;
+  List<_Tool> _tools() {
     final seg = selectedSegment;
     if (seg != null) {
-      tools = [
+      final i = project.segments.indexOf(seg);
+      return [
         _Tool(Icons.content_cut, 'Split', split),
         if (!seg.isImage) _Tool(Icons.speed, 'Speed', () => showSpeedSheet(this, seg)),
         if (!seg.isImage) _Tool(seg.muted ? Icons.volume_off : Icons.volume_up, 'Volume', () => showVolumeSheet(this, seg)),
         _Tool(Icons.tune, 'Adjust', () => showAdjustSheet(this, seg)),
+        _Tool(Icons.auto_fix_high, 'Effects', () => showEffectsSheet(this, seg)),
+        _Tool(Icons.crop, 'Zoom', () => showZoomSheet(this, seg)),
+        if (i < project.segments.length - 1) _Tool(Icons.auto_awesome_motion, 'Transition', () => showTransitionSheet(this, i)),
         _Tool(Icons.rotate_right, 'Rotate', () {
           seg.rotate = (seg.rotate + 90) % 360;
+          commit();
+        }),
+        _Tool(Icons.flip, 'Flip', () {
+          seg.flip = !seg.flip;
           commit();
         }),
         _Tool(seg.fill ? Icons.fit_screen : Icons.crop_free, seg.fill ? 'Fit' : 'Fill', () {
@@ -593,42 +857,64 @@ class EditorScreenState extends State<EditorScreen> {
           commit();
           toast(seg.fill ? 'Clip fills the frame (edges cropped)' : 'Whole clip fits the frame');
         }),
+        if (!seg.isImage) _Tool(Icons.pause_circle_outline, 'Freeze', freezeFrame),
+        if (!seg.isImage) _Tool(Icons.history, seg.isReversed ? 'Forwards' : 'Reverse', reverseSelected),
         _Tool(Icons.copy, 'Duplicate', duplicateSelected),
         _Tool(Icons.swap_horiz, 'Reorder', () => showReorderSheet(this)),
         _Tool(Icons.delete_outline, 'Delete', deleteSelected),
-      ];
-    } else if (selection.kind == Sel.text) {
-      tools = [
-        _Tool(Icons.edit, 'Edit', editText),
-        _Tool(Icons.palette_outlined, 'Style', () => showTextStyleSheet(this, selectedText!)),
-        _Tool(Icons.copy, 'Duplicate', duplicateSelected),
-        _Tool(Icons.delete_outline, 'Delete', deleteSelected),
-      ];
-    } else if (selection.kind == Sel.music) {
-      final m = project.music!;
-      tools = [
-        _Tool(Icons.volume_up, 'Volume', () => showMusicVolumeSheet(this, m)),
-        _Tool(m.loop ? Icons.repeat_on : Icons.repeat, m.loop ? 'Loop on' : 'Loop off', () {
-          m.loop = !m.loop;
-          commit();
-        }),
-        _Tool(Icons.library_music_outlined, 'Replace', addMusic),
-        _Tool(Icons.delete_outline, 'Delete', deleteSelected),
-      ];
-    } else {
-      tools = [
-        _Tool(Icons.content_cut, 'Edit', () {
-          if (project.segments.isEmpty) return;
-          final (i, _) = project.locate(position);
-          select(Selection(Sel.segment, project.segments[i].id));
-        }),
-        _Tool(Icons.add_photo_alternate_outlined, 'Add', addMedia),
-        _Tool(Icons.title, 'Text', addText),
-        _Tool(Icons.music_note_outlined, 'Music', addMusic),
-        _Tool(Icons.aspect_ratio, 'Canvas', () => showCanvasSheet(this)),
-        _Tool(Icons.swap_horiz, 'Reorder', () => showReorderSheet(this)),
       ];
     }
+    final text = selectedText;
+    if (text != null) {
+      return [
+        _Tool(Icons.edit, 'Edit', editText),
+        _Tool(Icons.palette_outlined, 'Style', () => showTextStyleSheet(this, text)),
+        _Tool(Icons.animation, 'Animation', () => showTextAnimationSheet(this, text)),
+        _Tool(Icons.copy, 'Duplicate', duplicateSelected),
+        _Tool(Icons.delete_outline, 'Delete', deleteSelected),
+      ];
+    }
+    final ov = selectedOverlay;
+    if (ov != null) {
+      return [
+        _Tool(Icons.opacity, 'Opacity', () => showOverlaySheet(this, ov)),
+        if (!ov.isImage) _Tool(ov.muted ? Icons.volume_off : Icons.volume_up, 'Volume', () => showOverlaySheet(this, ov)),
+        _Tool(Icons.copy, 'Duplicate', duplicateSelected),
+        _Tool(Icons.delete_outline, 'Delete', deleteSelected),
+      ];
+    }
+    final au = selectedAudio;
+    if (au != null) {
+      return [
+        _Tool(Icons.volume_up, 'Volume', () => showAudioSheet(this, au)),
+        if (!au.isVoice)
+          _Tool(au.loop ? Icons.repeat_on : Icons.repeat, au.loop ? 'Loop on' : 'Loop off', () {
+            au.loop = !au.loop;
+            if (au.loop) au.outMs = au.media.durationMs;
+            commit();
+          }),
+        if (!au.isVoice) _Tool(Icons.library_music_outlined, 'Replace', () => replaceMusic(au)),
+        _Tool(Icons.copy, 'Duplicate', duplicateSelected),
+        _Tool(Icons.delete_outline, 'Delete', deleteSelected),
+      ];
+    }
+    return [
+      _Tool(Icons.content_cut, 'Edit', () {
+        if (project.segments.isEmpty) return;
+        final (i, _) = project.locate(position);
+        select(Selection(Sel.segment, project.segments[i].id));
+      }),
+      _Tool(Icons.add_photo_alternate_outlined, 'Add', addMedia),
+      _Tool(Icons.title, 'Text', addText),
+      _Tool(Icons.music_note_outlined, 'Audio', () => showAudioAddSheet(this)),
+      _Tool(Icons.picture_in_picture_alt, 'Overlay', addOverlay),
+      _Tool(Icons.aspect_ratio, 'Canvas', () => showCanvasSheet(this)),
+      _Tool(Icons.swap_horiz, 'Reorder', () => showReorderSheet(this)),
+    ];
+  }
+
+  Widget _toolbar() {
+    final tools = _tools();
     return Container(
       height: 74,
       color: surface,
@@ -673,4 +959,21 @@ class _Tool {
   final String label;
   final VoidCallback onTap;
   _Tool(this.icon, this.label, this.onTap);
+}
+
+class _BoxPainter extends CustomPainter {
+  final Rect rect;
+  _BoxPainter(this.rect);
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(
+        rect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(_BoxPainter old) => old.rect != rect;
 }
