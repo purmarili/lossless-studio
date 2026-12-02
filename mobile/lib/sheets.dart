@@ -962,7 +962,13 @@ class _ExportDialogState extends State<_ExportDialog> {
             const SizedBox(height: 10),
             Text('${(_progress * 100).round()}%  ·  ${secs}s', style: const TextStyle(color: Colors.white70)),
             const SizedBox(height: 4),
-            const Text('Keep the app open until it finishes.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            Text(
+              // Android: a foreground service. iPhone: a continued-processing task (iOS 26).
+              Platform.isIOS
+                  ? 'On iOS 26 or later you can leave the app while this finishes.'
+                  : 'You can leave the app while this finishes.',
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
           ],
         ]),
         actions: [

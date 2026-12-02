@@ -63,6 +63,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Its own app ID, so a test build installs next to the one from Google Play.
+            applicationIdSuffix = ".debug"
+        }
         release {
             signingConfig = signingConfigs.getByName(if (keyPropsFile.exists()) "release" else "debug")
         }
