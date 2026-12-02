@@ -12,6 +12,8 @@
 	<string>Lossless Studio records voice-overs for your videos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lossless Studio saves your exported videos to Photos.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>CFBundleDisplayName</key>
 	<string>Lossless Studio</string>
 	<key>CFBundleExecutable</key>
