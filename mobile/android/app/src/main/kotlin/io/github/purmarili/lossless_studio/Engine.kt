@@ -40,6 +40,11 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
             pendingPermission = null
         }
 
+    private val askNotify: ActivityResultLauncher<String> =
+        activity.activityResultRegistry.register("ls_notify", ActivityResultContracts.RequestPermission()) { }
+
+    @Volatile private var inBackground = false
+
     private val pickVisual: ActivityResultLauncher<PickVisualMediaRequest> =
         activity.activityResultRegistry.register("ls_pick_visual", ActivityResultContracts.PickMultipleVisualMedia(100)) {
             onPicked(it)
@@ -202,27 +207,40 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                 exporter?.cancel()
                 preview.pause()
                 keepAwake(true)
+                // Goes on after the user leaves the app (see ExportService).
+                askNotifications()
+                ExportService.start(ctx, name.substringBeforeLast('.'))
                 exporter = Exporter(ctx, spec,
-                    onProgress = { emit(mapOf("type" to "exportProgress", "progress" to it)) },
+                    onProgress = {
+                        ExportService.progress(it)
+                        emit(mapOf("type" to "exportProgress", "progress" to it))
+                    },
                     onDone = { file, how ->
                         io.execute {
                             try {
                                 val uri = Media.saveToGallery(ctx, file, name)
                                 file.delete()
                                 keepAwake(false)
+                                ExportService.stop(ctx, finished = inBackground)
                                 emit(mapOf("type" to "exportDone", "uri" to uri.toString(), "how" to how))
                             } catch (e: Exception) {
                                 keepAwake(false)
+                                ExportService.stop(ctx, error = if (inBackground) (e.message ?: e.toString()) else null)
                                 emit(mapOf("type" to "exportError", "message" to (e.message ?: e.toString())))
                             }
                         }
                     },
-                    onError = { keepAwake(false); emit(mapOf("type" to "exportError", "message" to it)) },
+                    onError = {
+                        keepAwake(false)
+                        ExportService.stop(ctx, error = if (inBackground) it else null)
+                        emit(mapOf("type" to "exportError", "message" to it))
+                    },
                 ).also { it.start() }
                 result.success(null)
             }
             "cancelExport" -> {
                 keepAwake(false)
+                ExportService.stop(ctx)
                 exporter?.cancel()
                 exporter = null
                 result.success(null)
@@ -256,15 +274,35 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
 
     /** The app went to the background: stop the preview's picture and sound. */
     fun onBackground() {
+        inBackground = true
         preview.pause()
+    }
+
+    fun onForeground() {
+        inBackground = false
+    }
+
+    /** Asks once to show notifications (Android 13+), for the export's progress. */
+    private fun askNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val granted = ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val prefs = ctx.getSharedPreferences("engine", android.content.Context.MODE_PRIVATE)
+        if (granted || prefs.getBoolean("askedNotifications", false)) return
+        prefs.edit().putBoolean("askedNotifications", true).apply()
+        try {
+            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } catch (_: Exception) {
+        }
     }
 
     fun dispose() {
         exporter?.cancel()
+        ExportService.stop(ctx)
         preview.release()
         pickVisual.unregister()
         pickAudio.unregister()
         askMic.unregister()
+        askNotify.unregister()
         recorder.cancel()
         channel.setMethodCallHandler(null)
         io.shutdown()

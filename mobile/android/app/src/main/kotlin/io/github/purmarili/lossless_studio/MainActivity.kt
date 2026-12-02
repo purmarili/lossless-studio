@@ -12,6 +12,11 @@ class MainActivity : FlutterFragmentActivity() {
         engine = Engine(this, flutterEngine)
     }
 
+    override fun onStart() {
+        super.onStart()
+        engine?.onForeground()
+    }
+
     override fun onStop() {
         engine?.onBackground()
         super.onStop()
