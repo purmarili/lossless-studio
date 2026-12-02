@@ -449,6 +449,23 @@ class _ClipView extends StatefulWidget {
 
 class _ClipViewState extends State<_ClipView> {
   @override
+  void initState() {
+    super.initState();
+    Thumbs.version.addListener(_thumbsChanged);
+  }
+
+  @override
+  void dispose() {
+    Thumbs.version.removeListener(_thumbsChanged);
+    super.dispose();
+  }
+
+  // Thumbnails arrive a few at a time; repaint as each group lands.
+  void _thumbsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     final s = widget.segment;
     final w = s.lengthMs * widget.pxPerMs;
@@ -477,9 +494,7 @@ class _ClipViewState extends State<_ClipView> {
       ));
     }
     if (wanted.isNotEmpty) {
-      Thumbs.load(s.media.uri, s.isImage, wanted).then((_) {
-        if (mounted) setState(() {});
-      });
+      Thumbs.load(s.media.uri, s.isImage, wanted);
     }
     final badges = <String>[
       if (s.speed != 1) '${_fmt(s.speed)}x',

@@ -2,6 +2,8 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'model.dart';
@@ -96,40 +98,80 @@ class Engine {
 
 /// Filmstrip thumbnails, cached by clip and time (rounded to [stepMs]).
 class Thumbs {
-  static final _cache = <String, Uint8List?>{};
-  static final _pending = <String, Future<void>>{};
+  static final _cache = <String, Uint8List>{};
+  static final _tries = <String, int>{}; // attempts that returned no picture
+  static final _loading = <String, Future<void>>{};
+  static final _images = <String>{}; // photos have one picture for every time
   static const stepMs = 500;
+  static const _maxTries = 4;
+  static const _chunk = 4;
 
-  static String key(String uri, int ms) => '$uri@${(ms ~/ stepMs) * stepMs}';
+  /// Changes whenever new thumbnails arrive, so strips can repaint as they fill in.
+  static final ValueNotifier<int> version = ValueNotifier(0);
+
+  static String key(String uri, int ms) => _images.contains(uri) ? '$uri@0' : '$uri@${(ms ~/ stepMs) * stepMs}';
   static Uint8List? get(String uri, int ms) => _cache[key(uri, ms)];
-  static bool has(String uri, int ms) => _cache.containsKey(key(uri, ms));
+
+  /// True when there is nothing more to load for this time (loaded, or given up on).
+  static bool has(String uri, int ms) {
+    final k = key(uri, ms);
+    return _cache.containsKey(k) || (_tries[k] ?? 0) >= _maxTries;
+  }
 
   /// Loads any missing thumbnails for [timesMs]; completes when they are cached.
+  /// A frame the phone could not decode is tried again a few times before giving up:
+  /// decoders are busy while a clip is being added or the preview is starting.
   static Future<void> load(String uri, bool image, List<int> timesMs) {
-    final missing = <int>{
-      for (final t in timesMs)
-        if (!_cache.containsKey(key(uri, t))) (image ? 0 : (t ~/ stepMs) * stepMs)
-    }.toList();
-    if (missing.isEmpty) return Future.value();
-    final batchKey = '$uri#${missing.join(',')}';
-    return _pending[batchKey] ??= () async {
-      try {
-        final r = await Engine.thumbnails(uri, image, missing);
-        for (var i = 0; i < missing.length; i++) {
-          _cache[key(uri, missing[i])] = i < r.length ? r[i] : null;
-        }
-        if (image) {
-          for (final t in timesMs) {
-            _cache[key(uri, t)] = r.isEmpty ? null : r.first;
-          }
-        }
-      } catch (_) {
-        for (final t in missing) {
-          _cache[key(uri, t)] = null;
-        }
-      } finally {
-        _pending.remove(batchKey);
+    if (image) _images.add(uri);
+    final want = <int>{for (final t in timesMs) image ? 0 : (t ~/ stepMs) * stepMs};
+    final waits = <Future<void>>{};
+    final todo = <int>[];
+    for (final t in want) {
+      final k = key(uri, t);
+      if (has(uri, t)) continue;
+      final running = _loading[k];
+      if (running != null) {
+        waits.add(running);
+      } else {
+        todo.add(t);
       }
-    }();
+    }
+    todo.sort();
+    for (var i = 0; i < todo.length; i += _chunk) {
+      final part = todo.sublist(i, math.min(i + _chunk, todo.length));
+      final f = _fetch(uri, image, part);
+      for (final t in part) {
+        _loading[key(uri, t)] = f;
+      }
+      waits.add(f);
+    }
+    return waits.isEmpty ? Future.value() : Future.wait(waits);
+  }
+
+  static Future<void> _fetch(String uri, bool image, List<int> times) async {
+    var failed = 0;
+    try {
+      List<Uint8List?> r = const [];
+      try {
+        r = await Engine.thumbnails(uri, image, times);
+      } catch (_) {}
+      for (var i = 0; i < times.length; i++) {
+        final k = key(uri, times[i]);
+        final bytes = i < r.length ? r[i] : null;
+        if (bytes != null && bytes.isNotEmpty) {
+          _cache[k] = bytes;
+          _tries.remove(k);
+        } else {
+          failed = math.max(failed, _tries[k] = (_tries[k] ?? 0) + 1);
+        }
+      }
+      // Wait a little before these are asked for again.
+      if (failed > 0) await Future.delayed(Duration(milliseconds: 300 * failed));
+    } finally {
+      for (final t in times) {
+        _loading.remove(key(uri, t));
+      }
+      version.value++;
+    }
   }
 }

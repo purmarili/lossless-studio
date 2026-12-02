@@ -209,18 +209,47 @@ enum Media {
 
   // MARK: Thumbnails
 
-  static func thumbnails(uri: String, timesMs: [Int64], maxW: Int, maxH: Int) -> [Any] {
-    let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url(uri)))
-    gen.appliesPreferredTrackTransform = true
-    gen.maximumSize = CGSize(width: maxW, height: maxH)
-    gen.requestedTimeToleranceBefore = CMTime(value: 300, timescale: 1000)
-    gen.requestedTimeToleranceAfter = CMTime(value: 300, timescale: 1000)
-    return timesMs.map { t -> Any in
-      guard let cg = try? gen.copyCGImage(at: ms(t), actualTime: nil),
-        let jpg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
-      else { return NSNull() }
-      return FlutterStandardTypedData(bytes: jpg)
+  /// One at a time: several decoders at once (next to the preview player's) make frames fail.
+  private static let thumbQueue = DispatchQueue(label: "lossless-studio.thumbnails", qos: .userInitiated)
+
+  static func thumbnails(uri: String, image: Bool, timesMs: [Int64], maxW: Int, maxH: Int) -> [Any] {
+    thumbQueue.sync { () -> [Any] in
+      if image { return photoThumbnails(uri: uri, count: timesMs.count, maxSide: max(maxW, maxH)) }
+      let asset = AVURLAsset(url: url(uri))
+      let gen = AVAssetImageGenerator(asset: asset)
+      gen.appliesPreferredTrackTransform = true
+      gen.maximumSize = CGSize(width: maxW, height: maxH)
+      // The last frames of a clip cannot always be decoded: stay a little before the end.
+      let lastMs = max(0, toMs(asset.duration) - 100)
+      return timesMs.map { t -> Any in
+        let at = ms(min(max(0, t), lastMs))
+        // A nearby frame is fine for a filmstrip and much faster; if that fails, take any frame.
+        gen.requestedTimeToleranceBefore = CMTime(value: 300, timescale: 1000)
+        gen.requestedTimeToleranceAfter = CMTime(value: 300, timescale: 1000)
+        var cg = try? gen.copyCGImage(at: at, actualTime: nil)
+        if cg == nil {
+          gen.requestedTimeToleranceBefore = .positiveInfinity
+          gen.requestedTimeToleranceAfter = .positiveInfinity
+          cg = try? gen.copyCGImage(at: at, actualTime: nil)
+        }
+        guard let cg, let jpg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) else { return NSNull() }
+        return FlutterStandardTypedData(bytes: jpg)
+      }
     }
+  }
+
+  /// A photo has the same thumbnail at every time.
+  private static func photoThumbnails(uri: String, count: Int, maxSide: Int) -> [Any] {
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,   // respect the photo's rotation
+      kCGImageSourceThumbnailMaxPixelSize: maxSide,
+    ]
+    guard let src = CGImageSourceCreateWithURL(url(uri) as CFURL, nil),
+      let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary),
+      let jpg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
+    else { return Array(repeating: NSNull(), count: count) }
+    return Array(repeating: FlutterStandardTypedData(bytes: jpg), count: count)
   }
 
   /// Deletes imported media that no project uses any more.

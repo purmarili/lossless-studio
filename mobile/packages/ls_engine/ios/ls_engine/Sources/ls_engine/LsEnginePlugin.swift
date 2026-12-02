@@ -103,7 +103,8 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
       let uri = str("uri")
       let times = (args["timesMs"] as? [NSNumber] ?? []).map { $0.int64Value }
       let w = Int(int("maxWidth", 160)), h = Int(int("maxHeight", 160))
-      background(result) { Media.thumbnails(uri: uri, timesMs: times, maxW: w, maxH: h) }
+      let image = args["image"] as? Bool ?? false
+      background(result) { Media.thumbnails(uri: uri, image: image, timesMs: times, maxW: w, maxH: h) }
 
     case "cleanupMedia":
       let keep = Set(args["keep"] as? [String] ?? [])
@@ -223,8 +224,22 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
         exporter?.cancel()
         preview?.pause()
         let name = str("name").isEmpty ? "LosslessStudio.mp4" : str("name")
-        let e = Exporter(spec: spec, name: name) { [weak self] in self?.emit($0) }
+        // The export goes on when the user leaves the app (see BackgroundRun).
+        let e = Exporter(spec: spec, name: name) { [weak self] event in
+          switch event["type"] as? String {
+          case "exportProgress": BackgroundRun.shared.progress(event["progress"] as? Double ?? 0)
+          case "exportDone": BackgroundRun.shared.end(success: true)
+          case "exportError": BackgroundRun.shared.end(success: false)
+          default: break
+          }
+          self?.emit(event)
+        }
         exporter = e
+        BackgroundRun.shared.begin(title: (name as NSString).deletingPathExtension) { [weak self] in
+          self?.exporter?.cancel()
+          self?.exporter = nil
+          self?.emit(["type": "exportError", "message": "The export was stopped before it finished."])
+        }
         e.start()
         result(nil)
       } catch {
@@ -234,6 +249,7 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
     case "cancelExport":
       exporter?.cancel()
       exporter = nil
+      BackgroundRun.shared.end(success: false)
       result(nil)
 
     case "share":
