@@ -95,6 +95,12 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
       picker.allowsMultipleSelection = false
       Self.topViewController()?.present(picker, animated: true)
 
+    case "importPath":
+      // The same import the pickers do, for a file path (used by the automated tests).
+      let path = str("path")
+      let isImage = args["image"] as? Bool ?? false
+      background(result) { try Media.importFile(URL(fileURLWithPath: path), isImage: isImage, name: nil) }
+
     case "probe":
       let uri = str("uri")
       background(result) { try Media.probe(uri: uri, name: Media.url(uri).lastPathComponent) }

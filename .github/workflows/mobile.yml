@@ -53,7 +53,7 @@ jobs:
 
   ios:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash   # pipefail: a failed build must fail the step even when piped to tee
@@ -67,6 +67,17 @@ jobs:
           cache: true
       - run: xcodebuild -version
       - run: flutter pub get
+      # The real engine on an iPhone simulator: import, thumbnails, lossless and re-encoded
+      # exports (integration_test/engine_test.dart). Saving to Photos is allowed up front,
+      # because nobody is there to answer the question.
+      - name: Engine tests on the simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']))")
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl privacy "$UDID" grant photos-add io.github.purmarili.losslessStudio
+          xcrun simctl privacy "$UDID" grant photos io.github.purmarili.losslessStudio
+          flutter test integration_test/engine_test.dart -d "$UDID" 2>&1 | tee ios-test.log
       # Device build (arm64), not signed: this is the real compile check.
       - name: Build for iPhone (unsigned)
         run: flutter build ios --release --no-codesign 2>&1 | tee ios-build.log

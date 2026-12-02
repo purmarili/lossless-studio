@@ -113,6 +113,11 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                 pendingPick = result
                 pickVisual.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
+            "importPath" -> {
+                // What the pickers return, for a file path (used by the automated tests).
+                val file = java.io.File(call.argument<String>("path")!!)
+                background(result) { Media.probe(ctx, Uri.fromFile(file)).toMap() }
+            }
             "pickAudio" -> {
                 pendingPick?.success(emptyList<Any>())
                 pendingPick = result

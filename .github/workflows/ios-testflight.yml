@@ -20,7 +20,7 @@ env:
 jobs:
   testflight:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -33,6 +33,16 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+
+      # Nothing is uploaded unless the engine tests pass (same step as in mobile.yml).
+      - name: Engine tests on the simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']))")
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl privacy "$UDID" grant photos-add io.github.purmarili.losslessStudio
+          xcrun simctl privacy "$UDID" grant photos io.github.purmarili.losslessStudio
+          flutter test integration_test/engine_test.dart -d "$UDID" 2>&1 | tee test.log
 
       - name: App Store Connect key
         env:

@@ -214,14 +214,14 @@ enum Media {
 
   static func thumbnails(uri: String, image: Bool, timesMs: [Int64], maxW: Int, maxH: Int) -> [Any] {
     thumbQueue.sync { () -> [Any] in
-      if image { return photoThumbnails(uri: uri, count: timesMs.count, maxSide: max(maxW, maxH)) }
       let asset = AVURLAsset(url: url(uri))
       let gen = AVAssetImageGenerator(asset: asset)
       gen.appliesPreferredTrackTransform = true
       gen.maximumSize = CGSize(width: maxW, height: maxH)
       // The last frames of a clip cannot always be decoded: stay a little before the end.
       let lastMs = max(0, toMs(asset.duration) - 100)
-      return timesMs.map { t -> Any in
+
+      func frame(_ t: Int64) -> Any {
         let at = ms(min(max(0, t), lastMs))
         // A nearby frame is fine for a filmstrip and much faster; if that fails, take any frame.
         gen.requestedTimeToleranceBefore = CMTime(value: 300, timescale: 1000)
@@ -235,11 +235,19 @@ enum Media {
         guard let cg, let jpg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) else { return NSNull() }
         return FlutterStandardTypedData(bytes: jpg)
       }
+
+      // A photo is stored as a still video (see importFile): one frame serves every time.
+      if image {
+        var one = frame(0)
+        if one is NSNull { one = stillImage(uri: uri, maxSide: max(maxW, maxH)) }
+        return Array(repeating: one, count: timesMs.count)
+      }
+      return timesMs.map { frame($0) }
     }
   }
 
-  /// A photo has the same thumbnail at every time.
-  private static func photoThumbnails(uri: String, count: Int, maxSide: Int) -> [Any] {
+  /// Thumbnail of a plain image file (not what importFile makes, but cheap to support).
+  private static func stillImage(uri: String, maxSide: Int) -> Any {
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,   // respect the photo's rotation
@@ -248,8 +256,8 @@ enum Media {
     guard let src = CGImageSourceCreateWithURL(url(uri) as CFURL, nil),
       let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary),
       let jpg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
-    else { return Array(repeating: NSNull(), count: count) }
-    return Array(repeating: FlutterStandardTypedData(bytes: jpg), count: count)
+    else { return NSNull() }
+    return FlutterStandardTypedData(bytes: jpg)
   }
 
   /// Deletes imported media that no project uses any more.

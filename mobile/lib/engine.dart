@@ -20,6 +20,10 @@ class Engine {
     return [for (final m in r ?? const []) MediaInfo.fromMap(m as Map)];
   }
 
+  /// Imports a file by path, as the pickers do for a picked item (used by the automated tests).
+  static Future<MediaInfo> importPath(String path, {bool image = false}) async =>
+      MediaInfo.fromMap((await _m.invokeMethod<Map>('importPath', {'path': path, 'image': image}))!);
+
   static Future<MediaInfo?> pickAudio() async {
     final r = await _m.invokeMethod<List>('pickAudio');
     return (r == null || r.isEmpty) ? null : MediaInfo.fromMap(r.first as Map);
