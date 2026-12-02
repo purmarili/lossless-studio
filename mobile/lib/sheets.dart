@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'editor.dart';
 import 'engine.dart';
+import 'eta.dart';
 import 'main.dart' show accent;
 import 'model.dart';
 import 'spec.dart';
@@ -902,14 +903,23 @@ class _ExportDialogState extends State<_ExportDialog> {
   String? _uri, _how, _error;
   StreamSubscription? _sub;
   final _watch = Stopwatch()..start();
+  final _eta = Eta();
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
+    // The clock and the countdown move every second, also between progress reports.
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _uri == null && _error == null) setState(() {});
+    });
     _sub = Engine.events.listen((e) {
       switch (e['type']) {
         case 'exportProgress':
-          setState(() => _progress = (e['progress'] as num).toDouble());
+          setState(() {
+            _progress = (e['progress'] as num).toDouble();
+            _eta.add(_watch.elapsedMilliseconds, _progress);
+          });
         case 'exportDone':
           setState(() {
             _uri = e['uri'] as String;
@@ -927,6 +937,7 @@ class _ExportDialogState extends State<_ExportDialog> {
   @override
   void dispose() {
     _sub?.cancel();
+    _tick?.cancel();
     super.dispose();
   }
 
@@ -934,6 +945,7 @@ class _ExportDialogState extends State<_ExportDialog> {
   Widget build(BuildContext context) {
     final done = _uri != null;
     final secs = _watch.elapsed.inSeconds;
+    final left = _eta.remainingSeconds(_watch.elapsedMilliseconds);
     return PopScope(
       canPop: false,
       child: AlertDialog(
@@ -960,7 +972,12 @@ class _ExportDialogState extends State<_ExportDialog> {
           ] else ...[
             LinearProgressIndicator(value: _progress > 0 ? _progress : null),
             const SizedBox(height: 10),
-            Text('${(_progress * 100).round()}%  ·  ${secs}s', style: const TextStyle(color: Colors.white70)),
+            Text(
+              '${(_progress * 100).round()}%  ·  ${clock(secs)} elapsed'
+              '${left == null ? '' : '  ·  about ${clock(left)} left'}',
+              key: const ValueKey('export-progress'),
+              style: const TextStyle(color: Colors.white70),
+            ),
             const SizedBox(height: 4),
             Text(
               // Android: a foreground service. iPhone: a continued-processing task (iOS 26).
