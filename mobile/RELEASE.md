@@ -41,9 +41,15 @@ release-signed one (different signature), which deletes that phone's projects.
 
 ## iPhone (App Store)
 
-Needs the Apple Developer Program ($99/year). The cloud build (`.github/workflows/mobile.yml`)
-compiles an unsigned app today. For TestFlight it has to sign: add the distribution certificate
-and provisioning profile as GitHub secrets and a `flutter build ipa` step. Not set up yet.
-Test the app on a real iPhone before that; it has never run on one.
+The app record exists in App Store Connect (bundle ID `io.github.purmarili.losslessStudio`,
+iPhone only, free, all countries, rated 4+). Texts, category, age rating, pricing and the privacy
+answers ("no data collected", not yet published) are filled in as drafts.
 
-App Store Connect: same texts and privacy policy; privacy "nutrition label": no data collected.
+Signed builds come from `.github/workflows/ios-testflight.yml` (run it by hand from the Actions
+tab; never run so far). It needs four repository secrets, listed at the top of that file: the
+Team ID and an App Store Connect API key (Users and Access > Integrations; only the account
+holder can turn API access on). The build then appears under TestFlight.
+
+Still missing before review: a build, iPhone screenshots (6.9" display), the App Review contact
+details, and publishing the privacy answers. The app has never run on a real iPhone; test it
+through TestFlight first.
