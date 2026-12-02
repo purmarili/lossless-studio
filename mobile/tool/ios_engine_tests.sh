@@ -10,13 +10,15 @@ set -uo pipefail
 
 LOG="${1:-ios-test.log}"
 APP=io.github.purmarili.losslessStudio
-LIMIT=1200   # seconds for one try: the first one also builds the app
+FIRST=900    # seconds for the first try, which also builds the app (a good run: about 10 min)
+LATER=480    # seconds for a repeated try (a good run: about 3 min)
 TRIES=3
 
 UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']))")
 
 for try in $(seq 1 $TRIES); do
   echo "== Engine tests, try $try of $TRIES =="
+  if [ "$try" = "1" ]; then LIMIT=$FIRST; else LIMIT=$LATER; fi
   xcrun simctl boot "$UDID" 2>/dev/null || true
   xcrun simctl bootstatus "$UDID" -b > /dev/null
   # Saving to Photos is allowed up front, because nobody is there to answer the question.
