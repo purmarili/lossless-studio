@@ -152,6 +152,60 @@ class RenderTests(unittest.TestCase):
         # a speed change re-encodes the sound: one mixed AAC track
         self.assertEqual([x.codec for x in m.audio], ["aac"])
 
+    def test_timelapse_with_music_at_normal_speed(self):
+        # a long clip (40 s, a key frame every second) played 16x: 2.5 s of picture
+        long = self.root / "long.mp4"
+        if not long.exists():
+            make(long, ["-c:v", "libx264", "-preset", "veryfast", "-g", "30", "-bf", "3"], seconds=40)
+        clip = probe(long)
+        seg = Segment(clip)
+        seg.edit.speed = 16.0
+        self.assertTrue(seg.timelapse)
+        music = AudioItem(self.root / "music.m4a", 3.0, volume=1.0, fade_out=0.0, loop=False)
+        p = Project([seg], audios=[music])
+        self.assertAlmostEqual(p.duration, 2.5, places=3)
+        res, m = self.render(p, "lapse.mp4")
+        self.assertAlmostEqual(m.duration, 2.5, delta=0.1)
+        self.assertEqual(len(decoded_hashes(self.out / "lapse.mp4")), 75)       # 2.5 s at 30 fps
+        # the picture really runs through the whole source: the last frame is from its end
+        self.assertGreater(psnr_frames(self.out / "lapse.mp4", 74, long, 74 * 16 + 7), 40)       # the frame nearest in time
+        # The sound is the song alone, at its own pitch (330 Hz), not the clip's 440 Hz
+        # tone sped up, and it lasts as long as the picture.
+        self.assertAlmostEqual(_adur(self.out / "lapse.mp4"), 2.5, delta=0.1)
+        self.assertAlmostEqual(_pitch(self.out / "lapse.mp4"), 330, delta=15)
+
+    def test_timelapse_from_key_frames_reversed_and_any_speed(self):
+        long = self.root / "long.mp4"
+        if not long.exists():
+            make(long, ["-c:v", "libx264", "-preset", "veryfast", "-g", "30", "-bf", "3"], seconds=40)
+        clip = probe(long)
+        target = None
+        for speed, keys in ((16.0, False), (40.0, True), (200.0, True)):
+            seg = Segment(clip)
+            seg.edit.speed = speed
+            p = Project([seg])
+            target = render.make_target(p)
+            idx = render.packet_index(clip.path)
+            parts = render.plan_parts(p, target, lambda c: idx)
+            self.assertEqual([x.opts.keys_only for x in parts], [keys], f"{speed}x")
+        # 40x from key frames only: 1 s, 30 frames, and it still ends at the end of the source
+        seg = Segment(clip)
+        seg.edit.speed = 40.0
+        res, m = self.render(Project([seg]), "lapse_keys.mp4")
+        self.assertEqual(len(decoded_hashes(self.out / "lapse_keys.mp4")), 30)
+        self.assertGreater(psnr_frames(self.out / "lapse_keys.mp4", 29, long, 1170), 40)
+        # backwards: starts at the end of the source
+        back = Segment(clip)
+        back.edit.speed = 20.0
+        back.edit.reverse = True
+        res, m = self.render(Project([back]), "lapse_back.mp4")
+        self.assertEqual(len(decoded_hashes(self.out / "lapse_back.mp4")), 60)
+        self.assertGreater(psnr_frames(self.out / "lapse_back.mp4", 0, long, 1189), 40)
+        self.assertGreater(psnr_frames(self.out / "lapse_back.mp4", 59, long, 9), 40)
+        # a speed out of range is brought back into it
+        seg.edit.speed = 5000
+        self.assertEqual(seg.speed, 200.0)
+
     def test_transitions_and_music(self):
         a, b, c = (Segment(self.clips[k]) for k in ("h264", "h264b", "h264"))
         a.edit.transition, a.edit.transition_dur = "fade", 1.0
@@ -275,6 +329,17 @@ def _png(w, h) -> bytes:
 
 def _text(w, h) -> "render.TextRender":
     return render.TextRender(_png(w, h), 20, 30, w, h)
+
+
+def _pitch(path) -> float:
+    """Main frequency of the sound, from how often the wave crosses zero."""
+    raw = subprocess.run([ff.ffmpeg_path(), "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "8000",
+                          "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    import array
+    x = array.array("h", raw[:len(raw) // 2 * 2])
+    x = x[2000:-2000] if len(x) > 8000 else x          # away from the edges
+    crossings = sum(1 for i in range(1, len(x)) if (x[i - 1] < 0) != (x[i] < 0))
+    return crossings / 2 / (len(x) / 8000)
 
 
 def _adur(path) -> float:

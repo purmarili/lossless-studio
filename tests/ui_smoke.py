@@ -146,6 +146,26 @@ first_half = win.project.segments[1]
 win._select("segment", first_half.id)
 next(b for b in insp.segment_page.speed_group.buttons() if b.property("speed") == 2.0).click()
 assert first_half.edit.speed == 2.0
+# time-lapse speeds: a chip, then a typed value; the note about the sound shows only then
+page = insp.segment_page
+assert not page.speed_note.isVisible()
+total = win.project.duration
+next(b for b in page.speed_group.buttons() if b.property("speed") == 100.0).click()
+assert first_half.edit.speed == 100.0 and first_half.timelapse
+assert page.speed_spin.value() == 100.0 and page.speed_note.isVisible()
+assert win.project.duration < total, "the timeline gets shorter"
+shot("10b_timelapse")
+page.speed_spin.setValue(12.5)
+assert first_half.edit.speed == 12.5
+assert not any(b.isChecked() for b in page.speed_group.buttons()), "no chip matches 12.5x"
+# the preview plays through a time-lapse (by jumping) without stalling
+win._seek(win.project.starts()[1])
+pv.play()
+pump(lambda: pv.position() > win.project.starts()[2], 20)
+pv.pause()
+next(b for b in page.speed_group.buttons() if b.property("speed") == 2.0).click()
+assert first_half.edit.speed == 2.0 and not page.speed_note.isVisible()
+assert page.speed_spin.value() == 2.0
 win._select("segment", win.project.segments[2].id)
 insp.segment_page.reverse.setChecked(True)
 assert win.project.segments[2].edit.reverse

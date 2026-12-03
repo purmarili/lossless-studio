@@ -113,7 +113,7 @@ The window has four parts:
 
 | Selection | Controls | Effect on quality |
 |---|---|---|
-| **Clip** › Clip | Speed 0.25× to 4× (pitch kept), play backwards, photo or freeze-frame length | That clip is re-encoded |
+| **Clip** › Clip | Speed 0.1× to 200× (pitch kept up to 8×; faster is a time-lapse without the clip's own sound, and music you add keeps its normal speed), play backwards, photo or freeze-frame length | That clip is re-encoded |
 | **Clip** › Look | Filters (Vivid, Warm, Cool, Black & white, Faded, Dramatic, Golden hour), brightness, contrast, saturation, warmth, rotate, mirror. HDR stays HDR | That clip is re-encoded |
 | **Clip** › Effects | Sharpen, vignette, blur, stabilize shaky footage, fade from/to black | That clip is re-encoded |
 | **Clip** › Zoom | Zoom and framing, or a Ken Burns animation from one framing to another (presets: slow zoom in/out, pan). Photos get a gentle zoom by default | That clip is re-encoded |

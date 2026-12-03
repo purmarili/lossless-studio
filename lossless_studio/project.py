@@ -28,7 +28,11 @@ def _uid() -> str:
 # --------------------------------------------------------------------------- #
 # Choices offered in the UI
 # --------------------------------------------------------------------------- #
-SPEEDS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
+SPEEDS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 8.0, 16.0, 32.0, 100.0)
+MIN_SPEED, MAX_SPEED = 0.1, 200.0
+# Faster than this is a time-lapse: the clip's own sound is left out (it would only be noise),
+# and the picture is made from far fewer frames than the source has.
+TIMELAPSE_SPEED = 8.0
 
 TRANSITIONS = {            # FFmpeg xfade name -> label
     "none": "None",
@@ -207,7 +211,12 @@ class Segment:
 
     @property
     def speed(self) -> float:
-        return 1.0 if self.is_still else (self.edit.speed or 1.0)
+        return 1.0 if self.is_still else min(MAX_SPEED, max(MIN_SPEED, self.edit.speed or 1.0))
+
+    @property
+    def timelapse(self) -> bool:
+        """So fast that the clip plays without its own sound."""
+        return self.speed > TIMELAPSE_SPEED + 1e-6
 
     @property
     def length(self) -> float:

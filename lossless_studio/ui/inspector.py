@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBo
                                QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from ..media import fmt_duration
-from ..project import (BACKGROUNDS, CANVASES, LOOKS, PRESETS, SPEEDS, TEXT_ANIMS_IN, TEXT_ANIMS_OUT,
+from ..project import (BACKGROUNDS, CANVASES, LOOKS, MAX_SPEED, MIN_SPEED, PRESETS, SPEEDS, TIMELAPSE_SPEED, TEXT_ANIMS_IN, TEXT_ANIMS_OUT,
                        TEXT_POSITIONS, TEXT_STYLES, TRANSITIONS, AudioItem, OverlayItem, Project, Segment,
                        TextItem, Transform)
 from .preview import fmt_time
@@ -161,9 +161,21 @@ class SegmentPage(_Base):
             b = _chip(f"{s:g}×")
             b.setProperty("speed", s)
             self.speed_group.addButton(b)
-            b.clicked.connect(lambda _=False, s=s: self._set("speed", s))
+            b.clicked.connect(lambda _=False, s=s: (self._set("speed", s), self._show_speed()))
             row.addWidget(b, i // 5, i % 5)
         sb.addLayout(row)
+        cr = QHBoxLayout()
+        cr.addWidget(_label("Any speed"))
+        self.speed_spin = _spin(MIN_SPEED, MAX_SPEED, suffix="×", decimals=2)
+        self.speed_spin.setKeyboardTracking(False)       # apply when typing is finished
+        self.speed_spin.valueChanged.connect(self._speed_typed)
+        cr.addWidget(self.speed_spin)
+        cr.addStretch(1)
+        sb.addLayout(cr)
+        self.speed_note = _label(f"Faster than {TIMELAPSE_SPEED:g}× is a time-lapse: the clip plays without its "
+                                 "own sound. Music you add keeps its normal speed.", "muted")
+        self.speed_note.setWordWrap(True)
+        sb.addWidget(self.speed_note)
         self.reverse = QCheckBox("Play backwards (reverse)")
         self.reverse.toggled.connect(lambda c: self._set("reverse", c))
         sb.addWidget(self.reverse)
@@ -292,6 +304,24 @@ class SegmentPage(_Base):
         return w
 
     # ---- actions ----
+    def _speed_typed(self, v):
+        if self.loading or self.seg is None:
+            return
+        self._set("speed", round(v, 2))
+        self._show_speed()
+
+    def _show_speed(self):
+        """Chips, the typed value and the note all follow the clip's speed."""
+        was, self.loading = self.loading, True
+        sp = self.seg.edit.speed or 1.0
+        self.speed_group.setExclusive(False)
+        for b in self.speed_group.buttons():
+            b.setChecked(abs(b.property("speed") - sp) < 1e-6)
+        self.speed_group.setExclusive(True)
+        self.speed_spin.setValue(sp)
+        self.speed_note.setVisible(self.seg.timelapse)
+        self.loading = was
+
     def _still_len(self, v):
         if self.loading or self.seg is None:
             return
@@ -365,8 +395,7 @@ class SegmentPage(_Base):
             video = seg.kind == "video"
             self.speed_box.setVisible(video)
             self.tabs.setTabEnabled(4, video)
-            for b in self.speed_group.buttons():
-                b.setChecked(abs(b.property("speed") - e.speed) < 1e-6)
+            self._show_speed()
             self.reverse.setChecked(e.reverse)
             for b in self.look_group.buttons():
                 b.setChecked(b.property("look") == e.look)

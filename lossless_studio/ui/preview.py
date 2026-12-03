@@ -394,7 +394,8 @@ class Preview(QWidget):
             if other.playing():
                 other.player.pause()
             self._place(deck.item, seg, *seg.clip.v.display_size, tl)
-            moving = self.playing and seg.kind == "video" and not seg.edit.reverse
+            # a time-lapse is shown by jumping through the clip: no player keeps up with 100x
+            moving = self.playing and seg.kind == "video" and not seg.edit.reverse and not seg.timelapse
             deck.player.setPlaybackRate(seg.speed if moving else 1.0)
             deck.audio.setMuted(seg.edit.muted or not moving)
             deck.audio.setVolume(min(1.0, seg.edit.volume))

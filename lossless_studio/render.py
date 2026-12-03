@@ -391,6 +391,7 @@ class ChainOpts:
     fade_out: float = 0.0        # fade to black over the last fade_out s of the segment
     seg_len: float = 0.0
     fps: Fraction | None = None  # convert to this rate (cfr)
+    keys_only: bool = False      # time-lapse: decode only the key frames (much faster)
     finalize: bool = True        # inverse rotation + pixel format
     preview: bool = False
 
@@ -580,16 +581,27 @@ def seg_chain(g: _Graph, seg: Segment, ctx: _Ctx, a_src: float, b_src: float, o:
         f += _deinterlace(clip, t) + ["trim=end_frame=1", "loop=loop=-1:size=1", f"setpts=N/(({rate})*TB)",
                                       f"trim=duration={o.length:.6f}"]
     else:
-        k = g.input(["-ss", f"{_seek(a_src, clip):.6f}", "-t", f"{span + 0.5:.6f}", "-i", str(clip.path)])
+        skip = ["-skip_frame", "nokey"] if o.keys_only else []
+        k = g.input(skip + ["-ss", f"{_seek(a_src, clip):.6f}", "-t", f"{span + 0.5:.6f}", "-i", str(clip.path)])
         f += ["setpts=PTS-STARTPTS", f"trim=duration={span:.6f}"]
         f += _deinterlace(clip, t)
         trf = ctx.trf.get(_trf_key(seg, a_src, b_src)) if stabilize else None
         if trf:
             f.append(f"vidstabtransform=input={trf}:smoothing=20:optzoom=1:interpol=bicubic")
-        if seg.edit.reverse:
-            f.append("reverse")
         sp = seg.speed
-        f.append("setpts=(PTS-STARTPTS)/%.6f" % sp if abs(sp - 1) > 1e-6 else "setpts=PTS-STARTPTS")
+        if seg.timelapse and not o.preview:
+            # Drop to the output rate first: everything after this (reverse, scaling, colour)
+            # then works on one frame in many instead of on all of them.
+            # (the last frame is held to the end of the piece: with key frames only, the
+            # source's last picture can lie a whole output frame before it)
+            f += ["setpts=(PTS-STARTPTS)/%.6f" % sp, "tpad=stop_mode=clone:stop_duration=1", f"fps={rate}",
+                  f"trim=duration={span / sp:.6f}"]
+            if seg.edit.reverse:
+                f += ["reverse", "setpts=PTS-STARTPTS"]
+        else:
+            if seg.edit.reverse:
+                f.append("reverse")
+            f.append("setpts=(PTS-STARTPTS)/%.6f" % sp if abs(sp - 1) > 1e-6 else "setpts=PTS-STARTPTS")
     f += _user_rotation(seg)
 
     # ---- fit to the canvas -------------------------------------------------
@@ -842,7 +854,32 @@ def _reverse_chunk(seg: Segment, target: Target) -> float:
     frame = seg.clip.v.width * seg.clip.v.height * bpp
     frames = max(6, int(REVERSE_BUDGET / max(frame, 1)))
     fps = seg.clip.v.nominal_fps or 30
-    return max(0.1, frames / fps * seg.speed)        # in output seconds
+    if seg.timelapse:
+        # already reduced to the output rate before it is reversed (see seg_chain)
+        out_fps = float(target.fps or _fps_for(target, seg))
+        return max(0.1, frames / max(out_fps, 1.0))
+    return max(0.1, frames / fps / seg.speed)        # in output seconds
+
+
+def _keys_only(seg: Segment, a: float, b: float, fps, index_of) -> bool:
+    """A time-lapse can be made from key frames alone when every output frame's
+    share of the source holds at least one of them: the result is the same
+    picture rhythm, and the decoder skips almost all of the file."""
+    if not seg.timelapse or seg.edit.stabilize or seg.clip.v.field_order in INTERLACED:
+        return False
+    try:
+        idx = index_of(seg.clip)
+    except (Cancelled, KeyboardInterrupt):
+        raise
+    except Exception:
+        return False
+    keys = sorted(idx.rel(p) for p, k in zip(idx.pts, idx.keys) if k)
+    inside = [t for t in keys if a - 1e-3 <= t <= b]
+    if len(inside) < 2:
+        return False
+    gaps = [y - x for x, y in zip(inside, inside[1:])]
+    gaps += [inside[0] - a, b - inside[-1]]
+    return max(gaps) <= seg.speed / float(fps) + 1e-6
 
 
 def plan_parts(project: Project, target: Target, index_of) -> list[Part]:
@@ -861,9 +898,10 @@ def plan_parts(project: Project, target: Target, index_of) -> list[Part]:
             a, b = seg.src_out - lb * sp, seg.src_out - la * sp
         else:
             a, b = seg.src_in + la * sp, seg.src_in + lb * sp
+        keys_only = bool(fps) and _keys_only(seg, a, b, fps, index_of)
         return Part("encode", lb - la, seg, a=a, b=b, t0=starts[i] + la,
                     opts=ChainOpts(t_offset=la, length=lb - la, fade_in=fade_in, fade_out=fade_out,
-                                   seg_len=seg.length, fps=fps))
+                                   seg_len=seg.length, fps=fps, keys_only=keys_only))
 
     for i, seg in enumerate(segs):
         L = seg.length
@@ -1104,7 +1142,7 @@ def audio_mix_args(project: Project, target: Target, dst: Path, speech_only: boo
         L = s.length
         e = s.edit
         track = _audio_track(s.clip) if s.kind == "video" else None
-        vol = 0.0 if e.muted else e.volume
+        vol = 0.0 if (e.muted or s.timelapse) else e.volume
         if track is not None and vol > 0:
             span = s.src_out - s.src_in
             if s.clip.format_name in ("mpeg", "vob", "mpegvideo"):
