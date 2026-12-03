@@ -242,7 +242,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1            # folder build +
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -OneFile   # single .exe (slower start)
 ```
 
-The script creates `.venv`, installs dependencies, downloads FFmpeg 9.0 (BtbN GPL shared build) if it is missing, runs the tests and builds with PyInstaller. Output:
+The script creates `.venv`, installs dependencies, downloads FFmpeg 9.1 (BtbN GPL shared build) if it is missing, runs the tests and builds with PyInstaller. Output:
 
 - `dist\LosslessStudio\LosslessStudio.exe`: copy the whole folder anywhere. No installation is needed.
 - `dist\LosslessStudio-win64.zip`: the same folder, zipped for sharing.
