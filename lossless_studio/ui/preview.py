@@ -11,6 +11,7 @@ is rendered by FFmpeg with the very same filters the export uses.
 from __future__ import annotations
 
 import itertools
+import time
 from pathlib import Path
 
 from PySide6.QtCore import (QElapsedTimer, QObject, QPointF, QRectF, QRunnable, QSizeF, Qt, QThreadPool, QTimer,
@@ -80,7 +81,17 @@ class _Deck:
         self.player.setVideoOutput(self.item)
         self.path: Path | None = None
         self.pending: float | None = None
+        self.asked_at: float | None = None       # when a picture was asked for that has not come yet
         self.player.mediaStatusChanged.connect(self._status)
+        self.item.videoSink().videoFrameChanged.connect(self._shown)
+
+    def _shown(self, _frame=None):
+        self.asked_at = None
+
+    def settled(self) -> bool:
+        """The picture last asked for is on screen (or is taking too long to wait for).
+        Jumping again before that would cancel it, and nothing would ever be shown."""
+        return self.asked_at is None or time.monotonic() - self.asked_at > 1.5
 
     def load(self, path: Path, t: float):
         if self.path != path:
@@ -113,6 +124,7 @@ class _Deck:
             # (e.g. a preloaded, hidden player that is now shown)
             self.player.setPosition(ms + 1)
         self.player.setPosition(ms)
+        self.asked_at = time.monotonic()
         if self.player.playbackState() == QMediaPlayer.PlaybackState.StoppedState:
             self.player.pause()
 
@@ -408,7 +420,10 @@ class Preview(QWidget):
                 if deck.playing():
                     deck.player.pause()
                 step = 0.07 if self.playing else 0.0
-                if seek or newly_shown or abs(deck.pos() - src) > step:
+                # While playing (backwards, or a time-lapse) the next jump waits for the
+                # picture of the one before: as many pictures a second as the file allows.
+                waiting = self.playing and not seek and not newly_shown and not deck.settled()
+                if not waiting and (seek or newly_shown or abs(deck.pos() - src) > step):
                     deck.seek(src, force=newly_shown or seek)
             # preload the next clip in the other deck
             if i + 1 < len(p.segments):
