@@ -11,6 +11,8 @@ It is also a CapCut-style editor with:
 
 Anything you don't touch is still copied bit-exact; only the frames you change are re-encoded.
 
+A list of everything the Windows, Android and iPhone apps can do, what is missing and what is planned: [FEATURES.md](FEATURES.md).
+
 ## Download
 
 **[⬇ Download for Windows (64-bit)](https://github.com/purmarili/lossless-studio/releases/latest/download/LosslessStudio-win64.zip)**. You can also see all versions on the [Releases page](https://github.com/purmarili/lossless-studio/releases).
@@ -75,7 +77,7 @@ You don't need a folder. On the start screen click **＋ Add videos one by one�
 The window has four parts:
 
 - **Media** (left): every video and photo you can use. **+ Import** adds videos, photos (EXIF orientation is applied) or music from anywhere. You can also drop files on the window. Double-click a tile, or press **Add to timeline**, to insert it after the clip at the playhead. **Add as overlay** puts it on top as picture-in-picture.
-- **Preview** (centre): plays the whole edit, including captions, overlays, music and fades. Space plays and pauses; click the picture to toggle. When paused, the exact export colours are shown.
+- **Preview** (centre): plays the whole edit, including captions, overlays, music and fades. Space plays and pauses; click the picture to toggle. When paused, the exact export colours are shown. **F11**, the ⛶ button or a double-click shows the preview on the whole screen, with a position slider; **Esc** goes back.
 - **Edit panel** (right): controls for whatever is selected on the timeline. With nothing selected, it shows the export settings.
 - **Timeline** (bottom), with four tracks:
   - **Text**: captions and titles.
@@ -104,6 +106,7 @@ The window has four parts:
 | Del | Delete the selection |
 | ← / → | Step one frame |
 | Home / End | Jump to start / end |
+| F11 | Full-screen preview (Esc to leave) |
 | Ctrl+Z / Ctrl+Y | Undo / redo (covers every edit) |
 | Ctrl+S | Save the project |
 

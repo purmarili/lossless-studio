@@ -52,9 +52,9 @@ def pump(cond, timeout=120):
     assert cond(), "timed out"
 
 
-def shot(name):
+def shot(name, widget=None):
     pump(lambda: True, 0.4)
-    win.grab().save(str(shots / f"{name}.png"))
+    (widget or win).grab().save(str(shots / f"{name}.png"))
 
 
 def load(folder, n):
@@ -169,6 +169,18 @@ assert page.speed_spin.value() == 2.0
 win._select("segment", win.project.segments[2].id)
 insp.segment_page.reverse.setChecked(True)
 assert win.project.segments[2].edit.reverse
+
+# full screen: the preview moves to its own window with a position slider, and comes back
+assert win.fs_window is None and not pv.scrub.isVisible()
+win.toggle_fullscreen()
+pump(lambda: win.fs_window is not None and win.fs_window.isFullScreen(), 5)
+assert pv.window() is win.fs_window and pv.scrub.isVisible()
+pv.seek_requested.emit(win.project.duration / 2)
+assert abs(pv.position() - win.project.duration / 2) < 0.05
+pump(lambda: abs(pv.scrub.value() - 5000) <= 50, 5)
+shot("10c_fullscreen", win.fs_window)
+pv.fullscreen_requested.emit()
+assert win.fs_window is None and pv.window() is win and not pv.scrub.isVisible()
 
 # trim the start of clip 1 with I at 0.5 s, freeze frame at 1.5 s
 win._seek(0.5)

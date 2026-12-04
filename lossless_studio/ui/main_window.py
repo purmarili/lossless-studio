@@ -43,6 +43,22 @@ def _norm(p: Path) -> str:
     return os.path.normcase(os.path.abspath(str(p)))
 
 
+class _FullScreen(QWidget):
+    """The window that holds the preview while it fills the screen."""
+
+    def __init__(self, owner):
+        super().__init__(owner, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.owner = owner
+
+    def closeEvent(self, e):
+        # Alt+F4 here only leaves full screen; the preview must go back to the editor first
+        if self.owner.fs_window is self:
+            e.ignore()
+            self.owner.toggle_fullscreen()
+        else:
+            e.accept()
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -220,6 +236,7 @@ class MainWindow(QMainWindow):
         sc(Qt.Key.Key_Right, lambda: self._step(1))
         sc(Qt.Key.Key_Home, lambda: self._seek(0))
         sc(Qt.Key.Key_End, lambda: self._seek(self.project.duration))
+        sc(Qt.Key.Key_F11, self.toggle_fullscreen)
         sc("Ctrl+=", lambda: self.timeline.zoom(1.3))
         sc("Ctrl+-", lambda: self.timeline.zoom(1 / 1.3))
 
@@ -337,7 +354,11 @@ class MainWindow(QMainWindow):
         pl.setContentsMargins(10, 10, 10, 8)
         self.preview = Preview()
         self.preview.time_changed.connect(lambda t: self.timeline.set_playhead(t, follow=True))
+        self.preview.fullscreen_requested.connect(self.toggle_fullscreen)
+        self.preview.seek_requested.connect(self._seek)
         pl.addWidget(self.preview)
+        self.preview_home = pl
+        self.fs_window: QWidget | None = None
         top.addWidget(pv)
 
         # --- inspector ---
@@ -962,6 +983,38 @@ class MainWindow(QMainWindow):
     def _space(self):
         if self.project.segments and not self._busy():
             self.preview.toggle_play()
+
+    def toggle_fullscreen(self):
+        """Shows the preview alone on the whole screen, and brings it back (F11, Esc, double-click)."""
+        if self.fs_window is not None:
+            fs, self.fs_window = self.fs_window, None
+            self.preview_home.addWidget(self.preview)
+            self.preview.set_fullscreen(False)
+            fs.close()
+            fs.deleteLater()
+            self.activateWindow()
+            return
+        if self.stack.currentIndex() != 2 or not self.project.segments or self._busy():
+            return
+        fs = _FullScreen(self)
+        fs.setObjectName("fullscreenPreview")
+        fs.setStyleSheet("#fullscreenPreview { background: #07080a; }")
+        fs.setWindowTitle(f"{APP_NAME} preview")
+        lay = QVBoxLayout(fs)
+        lay.setContentsMargins(0, 0, 12, 8)
+        lay.addWidget(self.preview)
+        # The main window's shortcuts don't reach another window, so the playback keys are repeated.
+        for key, fn in ((Qt.Key.Key_Escape, self.toggle_fullscreen), (Qt.Key.Key_F11, self.toggle_fullscreen),
+                        (Qt.Key.Key_Space, self._space),
+                        (Qt.Key.Key_Left, lambda: self._step(-1)), (Qt.Key.Key_Right, lambda: self._step(1)),
+                        (Qt.Key.Key_Home, lambda: self._seek(0)),
+                        (Qt.Key.Key_End, lambda: self._seek(self.project.duration))):
+            QShortcut(QKeySequence(key), fs, fn)
+        self.fs_window = fs
+        fs.setGeometry(self.screen().geometry())       # the screen the editor is on
+        self.preview.set_fullscreen(True)
+        fs.showFullScreen()
+        fs.activateWindow()
 
     # ============================================================== history
     def _reset_history(self):
@@ -1811,6 +1864,8 @@ class MainWindow(QMainWindow):
             return
         if self.recorder and self.recorder.recording():
             self.recorder.stop()
+        if self.fs_window is not None:
+            self.toggle_fullscreen()
         self.preview.shutdown()
         self.generation += 1
         self.probe_pool.clear()

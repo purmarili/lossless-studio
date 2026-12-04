@@ -21,7 +21,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (QFrame, QGraphicsBlurEffect, QGraphicsPixmapItem, QGraphicsRectItem,
                                QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
-                               QVBoxLayout, QWidget)
+                               QSlider, QVBoxLayout, QWidget)
 
 from .. import render
 from ..project import OverlayItem, Project, Segment, TextItem, ease
@@ -67,6 +67,11 @@ class _View(QGraphicsView):
 
     def mousePressEvent(self, e):
         self.owner.toggle_play()
+
+    def mouseDoubleClickEvent(self, e):
+        # the first click of the pair already toggled play: undo that, then switch full screen
+        self.owner.toggle_play()
+        self.owner.fullscreen_requested.emit()
 
 
 class _Deck:
@@ -143,6 +148,8 @@ class _Deck:
 class Preview(QWidget):
     time_changed = Signal(float)              # timeline seconds (during playback)
     play_state_changed = Signal(bool)
+    fullscreen_requested = Signal()           # double-click or the button: the main window switches
+    seek_requested = Signal(float)            # the full-screen position slider was moved
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -214,8 +221,23 @@ class Preview(QWidget):
         controls.setSpacing(10)
         controls.addWidget(self.play_btn)
         controls.addWidget(self.time_label)
-        controls.addStretch(1)
+        # Position slider: only in full screen, where the timeline is out of sight.
+        self.scrub = QSlider(Qt.Orientation.Horizontal)
+        self.scrub.setRange(0, 10000)
+        self.scrub.setToolTip("Position in the video")
+        self.scrub.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.scrub.sliderMoved.connect(self._scrubbed)
+        self.scrub.hide()
+        self.fs_btn = QPushButton("⛶")
+        self.fs_btn.setObjectName("icon")
+        self.fs_btn.setToolTip("Full screen (F11, or double-click the picture)")
+        self.fs_btn.clicked.connect(self.fullscreen_requested)
+        self.controls_gap = QWidget()
+        self.controls_gap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        controls.addWidget(self.scrub, 1)
+        controls.addWidget(self.controls_gap, 1)
         controls.addWidget(self.message)
+        controls.addWidget(self.fs_btn)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
@@ -273,6 +295,24 @@ class Preview(QWidget):
 
     def position(self) -> float:
         return self.t
+
+    def set_fullscreen(self, on: bool):
+        """Adapts the controls: in full screen a position slider stands in for the timeline."""
+        self.scrub.setVisible(on)
+        self.controls_gap.setVisible(not on)
+        self.message.setVisible(not on)
+        self.fs_btn.setToolTip("Leave full screen (Esc)" if on else "Full screen (F11, or double-click the picture)")
+        self._show_position()
+
+    def _scrubbed(self, value: int):
+        if self.project is not None and self.project.segments:
+            self.seek_requested.emit(value / 10000 * self.project.duration)
+
+    def _show_position(self):
+        p = self.project
+        if p is None or not p.segments or self.scrub.isSliderDown() or not self.scrub.isVisible():
+            return
+        self.scrub.setValue(round(self.t / max(p.duration, 1e-6) * 10000))
 
     def toggle_play(self):
         if self.playing:
@@ -461,6 +501,7 @@ class Preview(QWidget):
         self.fader.setVisible(a > 0.001)
         self._sync_layers(t, force=seek)
         self.time_label.setText(f"{fmt_time(t)} / {fmt_time(p.duration)}")
+        self._show_position()
 
     # ---------------------------------------------------------- layers
     def _sync_layers(self, t: float, force: bool):
