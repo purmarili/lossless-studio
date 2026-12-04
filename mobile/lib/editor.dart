@@ -33,7 +33,7 @@ class EditorScreenState extends State<EditorScreen> {
   StreamSubscription? _events;
   Timer? _previewTimer, _saveTimer;
   String? _previewError;
-  double? _proxyProgress; // rendering the preview of transitions / overlays
+  double? _proxyProgress; // rendering the preview of transitions, overlays or a time-lapse
   bool _importing = false; // picking/copying media (iOS copies picked files into the app)
   String? busy; // long task message (e.g. reversing)
   double busyProgress = 0;
@@ -489,14 +489,16 @@ class EditorScreenState extends State<EditorScreen> {
           final s = project.segments.where((x) => x.id == id).firstOrNull;
           if (s == null) return;
           final srcDelta = s.isImage ? deltaMs : deltaMs * s.speed;
+          // A sped-up clip keeps enough of the original to stay visible on the timeline.
+          final minSrc = math.max(minClipMs, (minSpedUpMs * s.speed).round());
           if (side == 'in') {
             if (s.isImage) {
               s.outMs = (s.outMs - srcDelta).round().clamp(s.inMs + 300, s.maxOutMs);
             } else {
-              s.inMs = (s.inMs + srcDelta).round().clamp(0, s.outMs - minClipMs);
+              s.inMs = (s.inMs + srcDelta).round().clamp(0, math.max(0, s.outMs - minSrc));
             }
           } else {
-            s.outMs = (s.outMs + srcDelta).round().clamp(s.inMs + (s.isImage ? 300 : minClipMs), s.maxOutMs);
+            s.outMs = (s.outMs + srcDelta).round().clamp(math.min(s.maxOutMs, s.inMs + (s.isImage ? 300 : minSrc)), s.maxOutMs);
           }
         case Sel.text:
           final t = project.texts.where((x) => x.id == id).firstOrNull;
@@ -800,7 +802,7 @@ class EditorScreenState extends State<EditorScreen> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
-                      child: Text('Preparing transitions & layers ${(_proxyProgress! * 100).round()}%',
+                      child: Text('Preparing the preview ${(_proxyProgress! * 100).round()}%',
                           style: const TextStyle(fontSize: 11, color: Colors.white)),
                     ),
                   ),

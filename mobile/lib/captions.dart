@@ -52,7 +52,8 @@ List<Map<String, dynamic>> captionSources(Project p) {
   final starts = p.starts();
   return [
     for (var i = 0; i < p.segments.length; i++)
-      if (!p.segments[i].isImage && p.segments[i].media.hasAudio && !p.segments[i].muted && p.segments[i].volume > 0 && !p.segments[i].isReversed)
+      if (!p.segments[i].isImage && p.segments[i].media.hasAudio && !p.segments[i].muted && p.segments[i].volume > 0 && !p.segments[i].isReversed &&
+          !p.segments[i].isTimelapse)
         {
           'uri': p.segments[i].media.uri, 'in': p.segments[i].inMs, 'out': p.segments[i].outMs,
           'start': starts[i], 'speed': p.segments[i].speed,

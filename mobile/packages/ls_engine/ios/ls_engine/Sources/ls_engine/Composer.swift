@@ -109,7 +109,8 @@ enum Composer {
         pad(vTrack, to: at)
         pad(aTrack, to: at)
         try vTrack.insertTimeRange(r, of: v, at: at)
-        if let a {
+        // A time-lapse has no sound of its own: sound sped up 100x cannot be played, and is only noise.
+        if let a, !s.timelapse {
           try aTrack.insertTimeRange(r, of: a, at: at)
         } else {
           aTrack.insertEmptyTimeRange(CMTimeRange(start: at, duration: r.duration))

@@ -16,6 +16,7 @@ import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.GaussianBlur
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.OverlayEffect
@@ -50,6 +51,7 @@ private class ConstantSpeed(private val speed: Float) : SpeedProvider {
 }
 
 object Compositions {
+    private const val TIMELAPSE_FPS = 30f
     private val AV = setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)
 
     private fun clipped(uri: String, image: Boolean, inMs: Long, outMs: Long): MediaItem {
@@ -83,6 +85,9 @@ object Compositions {
 
     private fun mainItem(s: SegSpec, w: Int, h: Int): EditedMediaItem {
         val video = mutableListOf<Effect>()
+        // A time-lapse (16x, 100x ...) would otherwise hand every decoded frame on, at hundreds of
+        // frames a second. The speed change is applied before these effects, so this keeps 30.
+        if (s.timelapse) video += FrameDropEffect.createDefaultFrameDropEffect(TIMELAPSE_FPS)
         s.view360?.let { video += View360Effect(it, w, h) }   // first: the rest sees a normal picture
         video += lookEffects(s)
         video += FrameEffect(w, h, s.fill, s.blurBackground, s.sharpen.coerceIn(0f, 1f), s.vignette.coerceIn(0f, 1f))
@@ -96,6 +101,8 @@ object Compositions {
         } else {
             b.setDurationUs(maxOf(s.mediaMs, s.outMs) * 1000)
             if (s.speed != 1f) b.setSpeed(ConstantSpeed(s.speed))
+            // No sound of its own (silence fills the gap): the player stalls on sound sped up this much.
+            if (s.timelapse) b.setRemoveAudio(true)
         }
         return b.build()
     }

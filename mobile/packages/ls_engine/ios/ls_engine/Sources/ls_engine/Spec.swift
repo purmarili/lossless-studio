@@ -60,6 +60,8 @@ struct SegSpec {
   let stab: StabData?
   let view360: View360Spec?
 
+  /// Faster than 8x (as lib/model.dart): played without the clip's own sound.
+  var timelapse: Bool { !image && speed > 8.0001 }
   var lengthMs: Int64 { image ? outMs - inMs : Int64((Double(outMs - inMs) / speed).rounded()) }  // rounded like lib/model.dart
   var endMs: Int64 { startMs + lengthMs }
   var hasLook: Bool { brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0 }

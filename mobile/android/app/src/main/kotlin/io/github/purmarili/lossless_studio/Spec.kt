@@ -44,6 +44,8 @@ data class SegSpec(
     val blur: Float, val sharpen: Float, val vignette: Float, val denoise: Float = 0f, val stab: StabData? = null,
     val view360: View360? = null,
 ) {
+    /** Faster than 8x (as lib/model.dart): played without the clip's own sound, at a normal frame rate. */
+    val timelapse: Boolean get() = !image && speed > 8f + 1e-4f
     val lengthMs: Long get() = if (image) outMs - inMs else Math.round((outMs - inMs) / speed.toDouble())   // rounded like lib/model.dart
     val endMs: Long get() = startMs + lengthMs
     val hasLook: Boolean get() = brightness != 0f || contrast != 0f || saturation != 0f || warmth != 0f

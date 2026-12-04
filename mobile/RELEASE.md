@@ -1,6 +1,7 @@
 # Releasing Lossless Studio (mobile)
 
-Nothing is published yet. Publishing is the owner's decision; these are the steps.
+The iPhone app is on the App Store (1.0.0); the Android app is in a closed test on Google Play.
+Publishing is the owner's decision; these are the steps for the next version.
 
 ## Android (Google Play)
 

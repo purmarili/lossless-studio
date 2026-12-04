@@ -8,6 +8,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -145,6 +146,59 @@ void main() {
     final done = await export(p, 'it_transition');
     final out = await Engine.probe(done['uri'] as String);
     expect(out.durationMs, inInclusiveRange(7000, 8000)); // 4 s + 4 s - 0.5 s overlap
+  });
+
+  testWidgets('a time-lapse is exported at its short length', (_) async {
+    // 4 s at 16x is 0.25 s; the normal clip after it must not be shifted or stretched.
+    final p = Project(name: 'Timelapse')
+      ..segments.addAll([Segment(video)..speed = 16, Segment(video)]);
+    expect(p.segments.first.isTimelapse, isTrue);
+    final done = await export(p, 'it_timelapse');
+    expect(done['how'] as String, startsWith('encoded'));
+    final out = await Engine.probe(done['uri'] as String);
+    expect(out.durationMs, inInclusiveRange(4000, 4600));
+
+    // On its own, at the highest speed the clip allows (4 s / 0.2 s: about 20x).
+    final fast = Segment(video);
+    fast.speed = fast.speedLimit;
+    expect(fast.speed, closeTo(20, 0.5));
+    final alone = await export(Project(name: 'Fast')..segments.add(fast), 'it_timelapse_alone');
+    final short = await Engine.probe(alone['uri'] as String);
+    expect(short.durationMs, inInclusiveRange(150, 450));
+  });
+
+  testWidgets('the preview plays through a time-lapse into the next clip', (_) async {
+    final p = Project(name: 'Timelapse preview')
+      ..segments.addAll([Segment(video)..speed = 16, Segment(video)]);
+    final (w, h) = p.canvas();
+    var furthest = 0;
+    var rendered = !Platform.isAndroid; // Android plays a time-lapse from a quick render
+    String? error;
+    final sub = Engine.events.listen((e) {
+      if (e['type'] == 'position') furthest = math.max(furthest, (e['ms'] as num).toInt());
+      if (e['type'] == 'ended') furthest = math.max(furthest, p.durationMs);
+      if (e['type'] == 'error') error = '${e['message']}';
+      if (e['type'] == 'proxyReady') rendered = true;
+      if (e['type'] == 'proxyFailed') error = 'preview render failed: ${e['message']}';
+    });
+    try {
+      await Engine.previewTexture();
+      await Engine.previewSet(buildSpec(p, w, h), w, h, 0, play: true);
+      // The time-lapse ends at 0.25 s; well past it means the player got through.
+      final until = DateTime.now().add(const Duration(seconds: 30));
+      while (furthest < 1500 && error == null && DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      await Engine.pause();
+      while (!rendered && error == null && DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    } finally {
+      await sub.cancel();
+    }
+    expect(error, isNull);
+    expect(rendered, isTrue, reason: 'the preview render never finished');
+    expect(furthest, greaterThanOrEqualTo(1500), reason: 'the preview stopped at $furthest ms');
   });
 
   testWidgets('a freeze frame becomes a photo with a thumbnail', (_) async {

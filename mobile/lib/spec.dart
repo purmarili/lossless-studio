@@ -53,7 +53,8 @@ String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = co
     final tIn = p.transitionAfter(i - 1), tOut = p.transitionAfter(i);
 
     // Sound: volume, clip fades, and a crossfade wherever a transition overlaps.
-    final vol = s.muted ? 0.0 : s.volume;
+    // A time-lapse plays without its own sound; music and voice-overs are separate items.
+    final vol = (s.muted || s.isTimelapse) ? 0.0 : s.volume;
     final fi = math.max(s.audioFadeInMs, tIn), fo = math.max(s.audioFadeOutMs, tOut);
     final gain = _curve((t) => vol * _fades(t, start, end, fi, fo),
         [start + fi, end - fo], start, end);

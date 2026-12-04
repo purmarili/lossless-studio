@@ -30,6 +30,23 @@ void main() {
     expect(gain.last, [6000, 0.0]);
   });
 
+  test('a time-lapse (faster than 8x) is short and silent; 8x keeps its sound', () {
+    final p = _project([Segment(_clip('a', 60000))..speed = 100, Segment(_clip('b', 8000))..speed = 8]);
+    expect(p.segments[0].lengthMs, 600);
+    expect(p.durationMs, 1600);
+    final s = _segments(p);
+    expect(s[0]['speed'], 100);
+    expect((s[0]['gain'] as List).every((g) => (g as List)[1] == 0), isTrue);
+    expect(s[1]['start'], 600);
+    expect((s[1]['gain'] as List).every((g) => (g as List)[1] == 1), isTrue);
+  });
+
+  test('a clip cannot be sped up until it disappears', () {
+    expect(Segment(_clip('a', 60000)).speedLimit, 200);
+    expect(Segment(_clip('b', 4000)).speedLimit, 20);
+    expect(Segment(_clip('c', 100)).speedLimit, 1);
+  });
+
   test('undo snapshots ignore the time of the last save', () {
     final p = _project([Segment(_clip('a', 6000))]);
     final before = p.content();

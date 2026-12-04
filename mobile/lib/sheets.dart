@@ -60,41 +60,56 @@ Widget _chips<T>(Map<T, String> options, T selected, void Function(T) onSelected
         ChoiceChip(label: Text(e.value), selected: e.key == selected, onSelected: (_) => onSelected(e.key)),
     ]);
 
-String _x(double v) => '${v.toStringAsFixed(v < 1 ? 2 : 1)}x';
+String _x(double v) => '${v.toStringAsFixed(v < 2 ? 2 : (v < 10 && v != v.roundToDouble()) ? 1 : 0)}x';
 String _pct(double v) => '${(v * 100).round()}%';
 String _secs(double ms) => ms <= 0 ? 'Off' : '${(ms / 1000).toStringAsFixed(1)}s';
 
 // Clip ------------------------------------------------------------------------------------------
 
+/// Slider position 0..1 for a speed, on a logarithmic scale (0.25x .. 200x fits one slider).
+double _speedPos(double v) => math.log(v / minSpeed) / math.log(maxSpeed / minSpeed);
+
+/// The speed at slider position [t], rounded to a step that suits its size.
+double _speedAt(double t) {
+  final v = minSpeed * math.pow(maxSpeed / minSpeed, t);
+  final step = v < 2 ? 0.05 : v < 10 ? 0.5 : v < 40 ? 1.0 : 5.0;
+  return ((v / step).round() * step).clamp(minSpeed, maxSpeed).toDouble();
+}
+
 Future<void> showSpeedSheet(EditorScreenState ed, Segment s) => _toolSheet(ed, 'Speed', (set) {
-      const presets = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0];
-      return Column(mainAxisSize: MainAxisSize.min, children: [
+      const presets = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 8.0, 16.0, 32.0, 100.0];
+      final limit = s.speedLimit;
+      void apply(double v) {
+        s.speed = math.min(v, limit);
+        set(() {});
+        ed.live();
+      }
+
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         _slider(
           label: 'Speed',
-          value: s.speed,
-          min: 0.25,
-          max: 4,
-          format: _x,
-          onChanged: (v) {
-            s.speed = (v * 20).round() / 20;
-            set(() {});
-            ed.live();
-          },
+          value: _speedPos(s.speed.clamp(minSpeed, maxSpeed).toDouble()),
+          min: 0,
+          max: 1,
+          format: (t) => _x(_speedAt(t) == _speedAt(_speedPos(s.speed)) ? s.speed : _speedAt(t)),
+          onChanged: (t) => apply(_speedAt(t)),
         ),
         Wrap(spacing: 8, children: [
           for (final p in presets)
-            ChoiceChip(
-              label: Text(_x(p)),
-              selected: s.speed == p,
-              onSelected: (_) {
-                s.speed = p;
-                set(() {});
-                ed.live();
-              },
-            ),
+            if (p <= limit)
+              ChoiceChip(label: Text(_x(p)), selected: s.speed == p, onSelected: (_) => apply(p)),
         ]),
         const SizedBox(height: 6),
         Text('Length: ${formatTime(s.lengthMs, tenths: true)}', style: const TextStyle(color: Colors.white54)),
+        if (s.isTimelapse)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'Time-lapse: above 8x the clip plays without its own sound. Music and voice-overs you add keep '
+              'their normal speed. Export has to read the whole original, so a long recording takes a while.',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+          ),
       ]);
     });
 

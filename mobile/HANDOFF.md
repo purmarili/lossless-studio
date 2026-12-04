@@ -1,4 +1,4 @@
-# Lossless Studio mobile: where things stand (2026-11-30)
+# Lossless Studio mobile: where things stand (2026-12-04)
 
 Read this first when picking the work up on another computer. The app itself is described in
 [README.md](README.md); the desktop app lives in the repository root.
@@ -9,20 +9,19 @@ Read this first when picking the work up on another computer. The app itself is 
   engines are native: **Media3 (Kotlin)** on Android, **AVFoundation (Swift)** on iPhone
   (`packages/ls_engine/ios/`). Both read the same JSON edit description built by
   `buildSpec()` in `lib/spec.dart`.
-* **Android: feature-complete, tested on the emulator and on a real phone** (Galaxy S22, release
-  build: import, lossless export checked bit-exact, undo/redo, captions, re-encoded export with
-  30+ captions). Not yet tried on a real phone: 4K/HDR/HEVC camera footage, voice-over,
-  transitions, overlays, stabilization, 360°.
-* **iPhone: all features written and compiling** (cloud build, Xcode 26, device and simulator),
-  **but never run.** Nothing in the "iPhone" column below has been tried on a phone yet.
-* Nothing has been published to Google Play or the App Store yet. Store accounts are still to be
-  created.
+* **Android: feature-complete**, tested on the emulator and on a real phone. On Google Play it is
+  in a closed test; production access needs 12 testers for 14 days.
+* **iPhone: version 1.0.0 is on the App Store** (released 2026-12-03, app ID 6841953231). The
+  engine tests run on a simulator in the cloud for every build; the review recording was the first
+  full run on a real iPhone.
+* Version 1.1.0 (speeds up to 200x: time-lapse) is in the code and not yet sent to either store.
+* What every app can do, what is missing and what is planned: [../FEATURES.md](../FEATURES.md).
 
 ## Feature parity with the desktop app
 
 | Feature | Dart UI | Android | iPhone |
 |---|---|---|---|
-| Timeline, trim, split, speed, volume, reorder, duplicate, undo/redo, autosave | ✅ | ✅ tested | ✅ written |
+| Timeline, trim, split, speed (0.25x to 200x), volume, reorder, duplicate, undo/redo, autosave | ✅ | ✅ tested | ✅ written |
 | Lossless export (stream copy when nothing needs re-encoding) | ✅ | ✅ tested (bit-exact video) | ✅ written (passthrough) |
 | Looks / colour, fades, blur, sharpen, vignette, zoom / Ken Burns / crop | ✅ | ✅ tested | ✅ written |
 | Rotate, flip, fit/fill, blurred background, frame shapes | ✅ | ✅ tested | ✅ written |

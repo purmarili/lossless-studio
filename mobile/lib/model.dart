@@ -106,6 +106,13 @@ const lookNames = <String, String>{
   'bw': 'B&W', 'noir': 'Noir', 'fade': 'Faded', 'punch': 'Punch',
 };
 
+/// Clip speeds. Above [timelapseSpeed] a clip is a time-lapse: its own sound is left out (it would
+/// only be noise), and music and voice-overs keep their normal speed over the shortened picture.
+const minSpeed = 0.25, maxSpeed = 200.0, timelapseSpeed = 8.0;
+
+/// The shortest a clip may get on the timeline when it is sped up (ms).
+const minSpedUpMs = 200;
+
 class Segment {
   String id;
   MediaInfo media;
@@ -135,6 +142,10 @@ class Segment {
 
   bool get isImage => media.isImage;
   bool get isReversed => reversedFrom != null;
+  bool get isTimelapse => !isImage && speed > timelapseSpeed + 1e-6;
+
+  /// The highest speed that still leaves [minSpedUpMs] of this clip on the timeline.
+  double get speedLimit => math.max(1.0, math.min(maxSpeed, (outMs - inMs) / minSpedUpMs));
   int get lengthMs => isImage ? outMs - inMs : ((outMs - inMs) / speed).round();
   int get maxOutMs => isImage ? 60000 : media.durationMs;
   bool get hasLook => brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0;
@@ -187,7 +198,7 @@ class Segment {
 
   factory Segment.fromJson(Map m) => Segment(MediaInfo.fromMap(m['media'] as Map),
       id: m['id'] as String?, inMs: _i(m['in']), outMs: _i(m['out']))
-    ..speed = _d(m['speed'], 1)
+    ..speed = _d(m['speed'], 1).clamp(minSpeed, maxSpeed).toDouble()
     ..volume = _d(m['volume'], 1)
     ..muted = m['muted'] == true
     ..brightness = _d(m['brightness'])

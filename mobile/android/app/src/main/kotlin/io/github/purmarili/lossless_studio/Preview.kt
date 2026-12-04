@@ -32,7 +32,7 @@ import java.security.MessageDigest
  * on top).
  *
  * Simple edits play live from the same Composition the exporter writes. Layered edits
- * (transitions, picture-in-picture) are previewed from a quick low-resolution render made with the
+ * (transitions, picture-in-picture) and time-lapses are previewed from a quick low-resolution render made with the
  * exporter itself, because the player's multi-layer mode is not reliable yet. Until that render is
  * ready, a single-layer version (straight cuts, no overlays) is shown so editing stays instant.
  */
@@ -146,7 +146,8 @@ class Preview(
             player?.pause()
             return
         }
-        val layered = spec.layered || spec.overlays.isNotEmpty()
+        // A time-lapse goes the same way: the player stands still on a clip sped up 8x or more.
+        val layered = spec.layered || spec.overlays.isNotEmpty() || spec.segments.any { it.timelapse }
         if (!layered) {
             wantedKey = null
             cancelProxy()
@@ -168,7 +169,10 @@ class Preview(
 
     /** The edit on one layer: overlapping clips cut straight, overlays left out. */
     private fun flattened(spec: ProjectSpec): ProjectSpec {
-        val segs = spec.segments.sortedBy { it.startMs }
+        // A time-lapse stands in as the start of its clip at 2x, for the same length on the timeline.
+        val segs = spec.segments.sortedBy { it.startMs }.map {
+            if (it.timelapse) it.copy(speed = 2f, outMs = minOf(it.outMs, it.inMs + it.lengthMs * 2)) else it
+        }
         val cut = segs.mapIndexed { i, s ->
             val next = segs.getOrNull(i + 1) ?: return@mapIndexed s.copy(layer = 0)
             val overlap = s.endMs - next.startMs
