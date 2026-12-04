@@ -102,6 +102,7 @@ enum Composer {
       else { throw EngineError("Could not create the edit") }
       videoIDs.append(NSNumber(value: vTrack.trackID))
       let params = AVMutableAudioMixInputParameters(track: aTrack)
+      var hasSound = false
       for s in p.segments.filter({ $0.layer == layer }).sorted(by: { $0.startMs < $1.startMs }) {
         let (asset, v, a) = try videoTrack(s.uri)
         let r = range(s.inMs, s.outMs, asset)
@@ -112,6 +113,7 @@ enum Composer {
         // A time-lapse has no sound of its own: sound sped up 100x cannot be played, and is only noise.
         if let a, !s.timelapse {
           try aTrack.insertTimeRange(r, of: a, at: at)
+          hasSound = true
         } else {
           aTrack.insertEmptyTimeRange(CMTimeRange(start: at, duration: r.duration))
         }
@@ -125,6 +127,12 @@ enum Composer {
         if !s.image && v.nominalFrameRate >= 50 { fps = 60 }
         placed.append(PlacedSegment(spec: s, trackID: vTrack.trackID, transform: v.preferredTransform))
         total = CMTimeMaximum(total, vTrack.timeRange.end)
+      }
+      // A sound track with nothing but silence in it (only time-lapses, or clips without sound)
+      // makes the export fail ("Operation Stopped"), so it is left out.
+      if !hasSound {
+        comp.removeTrack(aTrack)
+        continue
       }
       let layerSegs = p.segments.filter { $0.layer == layer }
       params.audioTapProcessor = NoiseTap.make(windows: layerSegs.map { (start: $0.startMs, end: $0.endMs, amount: $0.denoise) })
