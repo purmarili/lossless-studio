@@ -14,7 +14,8 @@ Read this first when picking the work up on another computer. The app itself is 
 * **iPhone: version 1.0.0 is on the App Store** (released 2026-12-03, app ID 6841953231). The
   engine tests run on a simulator in the cloud for every build; the review recording was the first
   full run on a real iPhone.
-* Version 1.1.0 is in the code and not yet sent to either store: speeds up to 200x (time-lapse),
+* Version 1.1.0 was sent to both stores on 2026-12-05 (App Store review, automatic release;
+  Play closed test, build 4): speeds up to 200x (time-lapse),
   animated GIFs as clips, the expected size and free storage before an export, and the fix for
   iPhone exports that failed when the phone locked itself (the screen now stays on; an export
   that iOS interrupts starts again when the app is back on screen, see `Exporter.swift`).

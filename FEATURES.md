@@ -11,8 +11,8 @@ Last updated: 2026-12-05.
 | App | Version | Status |
 |---|---|---|
 | Windows | 1.7.0 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. |
-| iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (export fix, time-lapse speeds, GIFs, size before export, Info) is in the code, not yet submitted. |
-| Android | 1.0.0 | Closed test on Google Play. Production needs 12 testers for 14 days. Version 1.1.0 is in the code, not yet uploaded. |
+| iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (export fix, time-lapse speeds, GIFs, size before export, Info) was submitted for review on 2026-12-05 and is released automatically when approved. |
+| Android | 1.0.0 | Closed test on Google Play. Production needs 12 testers for 14 days. Version 1.1.0 was sent to the closed test on 2026-12-05 (in Google's review). |
 
 ## What the apps can do
 
@@ -120,22 +120,21 @@ In rough order. Nothing here is promised.
 
 **Next**
 
-1. Ship phone version 1.1.0 (export fix, time-lapse speeds, GIFs) to the App Store and to the Google Play test.
-2. Google Play production: 12 testers for 14 days, then apply.
-3. Sign the Windows app (Microsoft Store or a signing service for open-source projects) so the
+1. Google Play production: 12 testers for 14 days, then apply.
+2. Sign the Windows app (Microsoft Store or a signing service for open-source projects) so the
    SmartScreen warning goes away.
-4. Better App Store and Play screenshots.
+3. Better App Store and Play screenshots.
 
 **Then**
 
-5. Phones: export only the edited parts and copy the rest, as on Windows.
-6. Phones: fast time-lapse export from key frames.
-7. iPhone: keep HDR in re-encoded exports.
-8. Windows: GPU encoding as an option for faster exports.
-9. Full-screen preview on phones (landscape).
-10. iPhone: exports that survive leaving the app (written in parts, so an interrupted export
+4. Phones: export only the edited parts and copy the rest, as on Windows.
+5. Phones: fast time-lapse export from key frames.
+6. iPhone: keep HDR in re-encoded exports.
+7. Windows: GPU encoding as an option for faster exports.
+8. Full-screen preview on phones (landscape).
+9. iPhone: exports that survive leaving the app (written in parts, so an interrupted export
     continues instead of starting again).
-11. Fix the Android problems listed above.
+10. Fix the Android problems listed above.
 
 **Later, if there is interest**
 
