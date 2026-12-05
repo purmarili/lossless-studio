@@ -139,7 +139,7 @@ final class Exporter {
     if cancelled { return }
     if Self.outOfSpace(error) {
       fail("Not enough free storage on this iPhone for the video. Free up some space and export again.")
-    } else if leftScreen || UIApplication.shared.applicationState != .active || Self.interrupted(error) {
+    } else if leftScreen || UIApplication.shared.applicationState == .background || Self.interrupted(error) {
       guard restarts < Self.maxRestarts else {
         fail("The export was interrupted \(restarts + 1) times because the app left the screen. "
           + "Keep Lossless Studio open until the export has finished.")
