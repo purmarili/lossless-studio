@@ -788,10 +788,13 @@ Future<void> showExportSheet(EditorScreenState ed) async {
   String? planText;
   bool lossless = false;
   var token = 0;
+  int? sizeBytes; // estimate of the exported file
+  var freeBytes = -1;
 
   Future<void> replan(StateSetter set) async {
     final my = ++token;
     planText = null;
+    sizeBytes = null;
     final (w, h) = p.canvas(res);
     final dummyTexts = [
       for (final t in p.texts) textSpec(t, '', 0)
@@ -801,6 +804,10 @@ Future<void> showExportSheet(EditorScreenState ed) async {
           await Engine.plan(buildSpec(p, w, h, texts: dummyTexts, original: p.aspect == 'original' && res == 'original'));
       if (my != token) return;
       lossless = mode != 'encode';
+      final size = estimateExportBytes(p, w, h, lossless: lossless);
+      freeBytes = await Engine.freeBytes();
+      if (my != token) return;
+      sizeBytes = size;
       planText = switch (mode) {
         'copy' => 'Lossless: your clips are joined without re-encoding. Quality is exactly the original.',
         'smart_trim' => 'Lossless: the clip is copied without re-encoding. Only a moment at the cut may be re-encoded.',
@@ -870,6 +877,30 @@ Future<void> showExportSheet(EditorScreenState ed) async {
             const SizedBox(height: 8),
             Text('${formatTime(p.durationMs)} · saved to ${Platform.isIOS ? 'Photos' : 'your gallery in Movies/Lossless Studio'}',
                 style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            if (sizeBytes != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'About ${formatBytes(sizeBytes!)}${freeBytes < 0 ? '' : ' · ${formatBytes(freeBytes)} free on this phone'}',
+                key: const Key('exportSize'),
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              if (freeBytes >= 0 && exportSpaceNeeded(sizeBytes!) > freeBytes) ...[
+                const SizedBox(height: 8),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Icon(Icons.warning_amber_rounded, color: Colors.orangeAccent, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'This may not fit. While the video is being saved it needs about '
+                      '${formatBytes(exportSpaceNeeded(sizeBytes!))} of free storage. '
+                      'Free up some space or choose a smaller size.',
+                      key: const Key('exportSpaceWarning'),
+                      style: const TextStyle(color: Colors.orangeAccent, fontSize: 12),
+                    ),
+                  ),
+                ]),
+              ],
+            ],
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
@@ -916,6 +947,7 @@ class _ExportDialog extends StatefulWidget {
 class _ExportDialogState extends State<_ExportDialog> {
   double _progress = 0;
   String? _uri, _how, _error;
+  bool _restarted = false; // iPhone: the export was interrupted and has started again
   StreamSubscription? _sub;
   final _watch = Stopwatch()..start();
   final _eta = Eta();
@@ -933,6 +965,7 @@ class _ExportDialogState extends State<_ExportDialog> {
         case 'exportProgress':
           setState(() {
             _progress = (e['progress'] as num).toDouble();
+            if (e['restarted'] == true) _restarted = true;
             _eta.add(_watch.elapsedMilliseconds, _progress);
           });
         case 'exportDone':
@@ -995,12 +1028,21 @@ class _ExportDialogState extends State<_ExportDialog> {
             ),
             const SizedBox(height: 4),
             Text(
-              // Android: a foreground service. iPhone: a continued-processing task (iOS 26).
+              // Android: a foreground service. iPhone: iOS stops the encoder when the app leaves
+              // the screen, so the screen is kept on and an interrupted export starts again.
               Platform.isIOS
-                  ? 'On iOS 26 or later you can leave the app while this finishes.'
+                  ? 'Keep the app open until this finishes. The screen stays on.'
                   : 'You can leave the app while this finishes.',
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
+            if (_restarted) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'The export was interrupted when the app left the screen, so it started again from the beginning.',
+                key: ValueKey('export-restarted'),
+                style: TextStyle(color: Colors.orangeAccent, fontSize: 12),
+              ),
+            ],
           ],
         ]),
         actions: [

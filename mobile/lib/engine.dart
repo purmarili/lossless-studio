@@ -95,6 +95,16 @@ class Engine {
 
   static Future<void> export(String spec, String name) =>
       _m.invokeMethod('export', {'project': spec, 'name': name});
+  /// Free storage on the phone in bytes, or -1 when it cannot be told.
+  static Future<int> freeBytes() async {
+    try {
+      final r = await _m.invokeMethod<Map>('storage');
+      return (r?['free'] as num?)?.toInt() ?? -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
   static Future<void> cancelExport() => _m.invokeMethod('cancelExport');
   static Future<void> share(String uri) => _m.invokeMethod('share', {'uri': uri});
   static Future<void> open(String uri) => _m.invokeMethod('open', {'uri': uri});

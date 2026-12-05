@@ -338,6 +338,7 @@ class Exporter(
                 if (cancelled) return
                 file.delete()
                 when {
+                    outOfSpace(exportException) -> onError(NO_SPACE)
                     mode != ExportMode.ENCODE -> run(ExportMode.ENCODE, keepHdr = true)       // copy failed: re-encode
                     keepHdr && firstHdr -> run(ExportMode.ENCODE, keepHdr = false)             // no HDR encoder: tone-map
                     else -> onError(exportException.message ?: exportException.errorCodeName)
@@ -357,4 +358,18 @@ class Exporter(
         }
         main.post(tick)
     }
+}
+
+const val NO_SPACE = "Not enough free storage on this phone for the video. Free up some space and export again."
+
+/** True when [e], or an error it wraps, says the storage is full. */
+fun outOfSpace(e: Throwable?): Boolean {
+    var x = e
+    var depth = 0
+    while (x != null && depth++ < 8) {
+        val m = x.message ?: ""
+        if (m.contains("ENOSPC") || m.contains("No space left", ignoreCase = true)) return true
+        x = x.cause
+    }
+    return false
 }

@@ -26,20 +26,16 @@ class ImportSignals(QObject):
 
 
 class ImportTask(QRunnable):
-    """Read one video (ffprobe) or photo (Qt, upright) for an import batch."""
+    """Read one video (ffprobe), photo (Qt, upright) or GIF for an import batch."""
 
     def __init__(self, sig: ImportSignals, batch: int, index: int, path: Path):
         super().__init__()
         self.sig, self.batch, self.index, self.path = sig, batch, index, path
 
     def run(self):
-        from ..media import IMAGE_EXTENSIONS
         try:
-            if self.path.suffix.lower() in IMAGE_EXTENSIONS:
-                from .mediaimport import load_photo
-                clip = load_photo(self.path)
-            else:
-                clip = probe(self.path)
+            from .mediaimport import load_media
+            clip = load_media(self.path)
         except Exception as exc:  # never let a worker die silently
             clip = Clip(path=self.path, size=0, error=str(exc))
         self.sig.done.emit(self.batch, self.index, clip)

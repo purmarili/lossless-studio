@@ -8,9 +8,18 @@ from pathlib import Path
 from PySide6.QtGui import QImageIOHandler, QImageReader
 
 from ..appdirs import sub
-from ..media import Clip, image_clip
+from ..media import IMAGE_EXTENSIONS, Clip, image_clip, load_gif, probe
 
 FFMPEG_READS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
+
+
+def load_media(path: Path) -> Clip:
+    """Clip for any picture or video file. An animated GIF becomes a video clip."""
+    path = Path(path)
+    ext = path.suffix.lower()
+    if ext == ".gif":
+        return load_gif(path) or load_photo(path)
+    return load_photo(path) if ext in IMAGE_EXTENSIONS else probe(path)
 
 
 def load_photo(path: Path) -> Clip:

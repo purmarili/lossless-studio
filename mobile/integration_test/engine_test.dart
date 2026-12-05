@@ -214,4 +214,25 @@ void main() {
     final r = await Engine.thumbnails(back.uri, false, [0, 1000]);
     expect(r.every(isJpeg), isTrue);
   });
+
+  testWidgets('an animated GIF is added as a video clip and exported', (_) async {
+    final dir = await getTemporaryDirectory();
+    final g = File('${dir.path}/fx_anim.gif')..writeAsBytesSync(gifBytes);
+    final gif = await Engine.importPath(g.path, image: true);
+    expect(gif.kind, 'video');
+    expect(gif.name, 'fx_anim.gif');
+    expect(gif.hasAudio, false);
+    // 96x64 is enlarged four times: video encoders refuse very small pictures.
+    expect((gif.width, gif.height), (384, 256));
+    expect(gif.durationMs, inInclusiveRange(1100, 1300));
+
+    final p = Project(name: 'gif')..segments = [Segment(video), Segment(gif)];
+    final done = await export(p, 'it_gif');
+    final out = await Engine.probe(done['uri'] as String);
+    expect(out.durationMs, inInclusiveRange(4900, 5600));
+  });
+
+  testWidgets('the phone reports its free storage', (_) async {
+    expect(await Engine.freeBytes(), greaterThan(0));
+  });
 }

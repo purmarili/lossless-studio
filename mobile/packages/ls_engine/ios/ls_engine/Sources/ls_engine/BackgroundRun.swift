@@ -14,20 +14,16 @@ final class BackgroundRun {
   private var registered = false
   private var running = false
   private var fraction = 0.0
-  private var onStop: (() -> Void)?
   private var task: AnyObject?   // BGContinuedProcessingTask; AnyObject because of availability
   private var grace: UIBackgroundTaskIdentifier = .invalid
 
   /// Listed in the app's Info.plist under BGTaskSchedulerPermittedIdentifiers.
   private var identifier: String { (Bundle.main.bundleIdentifier ?? "app") + ".export" }
 
-  /// [onStop] runs when the user stops the export from the system's progress display, or when
-  /// the system has to end it.
-  func begin(title: String, onStop: @escaping () -> Void) {
+  func begin(title: String) {
     end(success: false)
     running = true
     fraction = 0
-    self.onStop = onStop
     grace = UIApplication.shared.beginBackgroundTask(withName: "export") { [weak self] in
       self?.endGrace()
     }
@@ -44,7 +40,6 @@ final class BackgroundRun {
   func end(success: Bool) {
     guard running else { return }
     running = false
-    onStop = nil
     if #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask {
       task.progress.completedUnitCount = success ? 1000 : task.progress.completedUnitCount
       task.setTaskCompleted(success: success)
@@ -92,10 +87,11 @@ final class BackgroundRun {
     task.progress.completedUnitCount = Int64(fraction * 1000)
     task.expirationHandler = { [weak self] in
       DispatchQueue.main.async {
+        // The system (or the user, from the system's progress display) ended the task. The
+        // export is left alone: on screen it simply goes on; in the background iOS now pauses
+        // the app, and the Exporter starts again when the user comes back.
         guard let self, self.running else { return }
-        let stop = self.onStop
         self.end(success: false)
-        stop?()
       }
     }
   }

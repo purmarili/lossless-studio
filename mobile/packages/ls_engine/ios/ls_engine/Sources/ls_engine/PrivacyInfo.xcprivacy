@@ -19,6 +19,16 @@
 				<string>C617.1</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- Before an export the app shows the free space and warns when the video will not fit. -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>E174.1</string>
+				<string>85F4.1</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

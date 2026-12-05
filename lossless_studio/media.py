@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
@@ -90,6 +92,7 @@ class Clip:
     # both lenses side by side in one picture) | "dfisheye2" (one stream per lens)
     projection: str = ""
     lens_pair: Path | None = None     # Insta360 ONE X style: second lens in a separate file
+    source: Path | None = None        # animated GIF this clip was made from (path is the video copy)
 
     @property
     def is_360(self) -> bool:
@@ -105,7 +108,12 @@ class Clip:
 
     @property
     def name(self) -> str:
-        return self.path.name
+        return (self.source or self.path).name
+
+    @property
+    def folder(self) -> Path:
+        """Folder of the file the user picked."""
+        return (self.source or self.path).parent
 
     @property
     def v(self) -> VideoStream | None:
@@ -271,6 +279,83 @@ def image_clip(path: Path, width: int, height: int, render_path: Path | None = N
                     rotation=0, codec_tag="", extradata_hash="")
     return Clip(path=path, size=size, duration=0.0, format_name="image", video=[v], recorded=mtime,
                 date_source="file date", render_path=render_path or path)
+
+
+# --------------------------------------------------------------------------- #
+# Animated GIFs
+# --------------------------------------------------------------------------- #
+GIF_CRF = 13
+
+
+def _gif_info(path: Path) -> tuple[int, Fraction]:
+    """(number of frames, frame rate for a video copy) of a GIF; (0, 0) when unreadable."""
+    try:
+        proc = ff.run([ff.ffprobe_path(), "-v", "error", "-select_streams", "v:0", "-count_packets",
+                       "-show_entries", "stream=nb_read_packets,r_frame_rate,avg_frame_rate",
+                       "-print_format", "json", "-i", str(path)], timeout=120)
+        st = json.loads(ff.decode(proc.stdout))["streams"][0]
+    except Exception:
+        return 0, Fraction(0)
+    frames = int(_float(st.get("nb_read_packets")))
+    base, avg = _fraction(st.get("r_frame_rate")), _fraction(st.get("avg_frame_rate"))
+    # Frames of a GIF can have different lengths. Then a fine fixed grid keeps the timing
+    # (repeated frames cost next to nothing in the video).
+    rate = Fraction(50) if (base > 50 or avg <= 0) else avg
+    return frames, max(Fraction(1), min(Fraction(50), rate))
+
+
+def gif_video_path(path: Path) -> Path:
+    """Where the video copy of this GIF is kept (changes when the GIF changes)."""
+    from .appdirs import sub
+    st = Path(path).stat()
+    key = hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}|{GIF_CRF}".encode("utf-8")).hexdigest()[:20]
+    return sub("cache") / f"gif_{key}.mp4"
+
+
+def gif_to_video(path: Path, dst: Path, rate: Fraction) -> None:
+    """Write an animated GIF as H.264 video: same size and timing, no sound, see-through
+    areas black. Raises RuntimeError when FFmpeg fails."""
+    tmp = dst.with_name(f"{dst.stem}.{os.getpid()}.part.mp4")
+    vf = ("format=bgra,premultiply=inplace=1,pad=ceil(iw/2)*2:ceil(ih/2)*2,"
+          "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p")
+    try:
+        proc = ff.run([ff.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
+                       "-vf", vf, "-r", f"{rate.numerator}/{rate.denominator}",
+                       "-c:v", "libx264", "-preset", "slow", "-crf", str(GIF_CRF),
+                       "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                       "-an", "-movflags", "+faststart", str(tmp)], timeout=1800)
+        if proc.returncode != 0 or not tmp.exists():
+            msg = ff.decode(proc.stderr).strip().splitlines()
+            raise RuntimeError(msg[-1] if msg else "FFmpeg could not read this GIF")
+        tmp.replace(dst)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def load_gif(path: Path) -> Clip | None:
+    """An animated GIF as a normal video clip (converted once, then kept in the cache).
+    None when the GIF has a single picture: that is a photo."""
+    path = Path(path)
+    frames, rate = _gif_info(path)
+    if frames < 2:
+        return None
+    try:
+        dst = gif_video_path(path)
+        if not dst.exists() or dst.stat().st_size == 0:
+            gif_to_video(path, dst, rate)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        return Clip(path=path, size=0, error=f"Can't read this GIF: {exc}")
+    clip = probe(dst)
+    clip.source = path
+    try:
+        clip.recorded = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+        clip.date_source = "file date"
+    except OSError:
+        pass
+    return clip
 
 
 def probe_audio(path: Path) -> tuple[float, str | None]:

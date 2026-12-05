@@ -5,6 +5,7 @@ Dialogs are auto-answered so the run is unattended.
 """
 
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,10 +26,12 @@ samples, shots = Path(sys.argv[1]), Path(sys.argv[2])
 shots.mkdir(parents=True, exist_ok=True)
 answers: list[str] = []
 asked: list[str] = []
+said: dict[str, str] = {}              # title -> text of the last dialog with that title
 
 
 def fake_ask(parent, title, text, buttons, issues=None, footer=None):
     asked.append(title)
+    said[title] = text
     print(f"  [dialog] {title} -> {[b[0] for b in buttons]}")
     return answers.pop(0) if answers else buttons[-1][0]
 
@@ -282,6 +285,9 @@ asked.clear()
 win.start_merge()
 pump(lambda: win.merge_thread is None, 900)
 assert asked[0] == "Export edited video" and asked[-1] == "Export complete", asked
+assert "Size of the video: about " in said["Export edited video"], said["Export edited video"]
+assert "Free space on " in said["Export edited video"]
+print("  " + said["Export edited video"].splitlines()[-2])
 m = probe(out5)
 print(f"edited export: {m.duration:.2f}s (project {win.project.duration:.2f}s) {m.v.codec} "
       f"{m.v.width}x{m.v.height} rot={m.v.rotation} audio={[a.codec for a in m.audio]}")
@@ -321,6 +327,15 @@ win.add_selected_to_timeline("playhead")
 assert names()[2] == "IMG_0104.MOV", names()
 pump(lambda: all(c in win.strips for c in win.library if not win.clips[c].is_image), 30)
 shot("21_added_one_by_one")
+# an animated GIF dropped on the media panel becomes a video clip
+gif = shots / "anim.gif"
+subprocess.run([ff.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                "-i", "testsrc2=size=320x240:rate=10:duration=2", str(gif)], check=True)
+win.add_paths([gif], ("library",))
+pump(lambda: not win._batches, 60)
+g = next(c for c in win.clips.values() if c.source == gif)
+assert not g.is_image and not g.error and g.name == "anim.gif" and abs(g.duration - 2) < 0.1, g
+assert g.id in win.library
 # remove from the media panel (used -> only from panel)
 answers[:] = ["keep"]
 win.list.clearSelection()

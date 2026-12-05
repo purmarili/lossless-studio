@@ -11,7 +11,7 @@ from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Callable
 
-from .media import Clip, probe
+from .media import Clip, load_gif, probe
 from .project import AudioItem, ClipEdit, OverlayItem, Project, Segment, TextItem, Transform
 
 VERSION = 1
@@ -37,7 +37,31 @@ def _edit_from_dict(d: dict) -> ClipEdit:
 
 
 def _media(clip: Clip) -> dict:
-    return {"path": str(clip.path), "image": clip.is_image}
+    d = {"path": str(clip.path), "image": clip.is_image}
+    if clip.source:
+        d["gif"] = str(clip.source)          # path is the video copy in the cache
+    return d
+
+
+def _load_media(m: dict, load_photo: Callable[[Path], Clip], missing: list[str]) -> Clip:
+    p = Path(m["path"])
+    if m.get("gif"):
+        gif = Path(m["gif"])
+        if gif.exists():                     # uses the copy in the cache, or makes it again
+            clip = load_gif(gif)
+            if clip is not None:
+                return clip
+        elif p.exists():
+            clip = probe(p)
+            clip.source = gif
+            return clip
+        missing.append(str(gif))
+        clip = probe(p)
+        clip.source = gif
+        return clip
+    if not p.exists():
+        missing.append(str(p))
+    return load_photo(p) if m.get("image") else probe(p)
 
 
 def save(project: Project, path: Path, folder: Path | None = None) -> None:
@@ -71,10 +95,7 @@ def load(path: Path, load_photo: Callable[[Path], Clip],
         key = m["path"]
         if key in cache:
             continue
-        p = Path(key)
-        if not p.exists():
-            missing.append(key)
-        cache[key] = load_photo(p) if m.get("image") else probe(p)
+        cache[key] = _load_media(m, load_photo, missing)
         if on_progress:
             on_progress(n + 1, len(media))
 

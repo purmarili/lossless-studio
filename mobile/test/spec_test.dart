@@ -59,4 +59,32 @@ void main() {
     final p = _project([Segment(_clip('a', 6000))..speed = 1.5, Segment(_clip('b', 5000))]);
     expect(Project.fromJson(jsonDecode(p.encode()) as Map).content(), p.content());
   });
+
+  test('the export size follows the originals when lossless, the encoder otherwise', () {
+    MediaInfo clip(int ms, int bitrate) => MediaInfo(
+        uri: 'file:///c', name: 'c', kind: 'video', durationMs: ms, width: 1920, height: 1080, hasAudio: true,
+        videoMime: 'video/avc', bitrate: bitrate);
+    // 60 s at 40 Mbit/s (+ sound) is about 300 MB.
+    final p = _project([Segment(clip(60000, 40000000))]);
+    expect(estimateExportBytes(p, 1920, 1080, lossless: true), closeTo(301e6, 2e6));
+    // Re-encoded at 720p: the encoder's rate (at most twice its target), far below the original.
+    final small = estimateExportBytes(p, 1280, 720, lossless: false);
+    expect(small, closeTo((2 * 1280 * 720 * 30 * 0.14 + 192000) / 8 * 60, 1e5));
+    // A trimmed clip only counts for the part that is used.
+    final half = _project([Segment(clip(60000, 40000000), inMs: 0, outMs: 30000)]);
+    expect(estimateExportBytes(half, 1920, 1080, lossless: true), closeTo(150.7e6, 1e6));
+    // A project saved before bit rates were stored still gets an estimate.
+    expect(estimateExportBytes(_project([Segment(clip(60000, 0))]), 1920, 1080, lossless: true), greaterThan(50e6));
+    // The file exists twice for a moment (in the app, then in the gallery).
+    expect(exportSpaceNeeded(1000), 2100);
+  });
+
+  test('sizes are written the way people read them', () {
+    expect(formatBytes(950), '950 bytes');
+    expect(formatBytes(1500000), '1.5 MB');
+    expect(formatBytes(850000000), '850 MB');
+    expect(formatBytes(1240000000), '1.2 GB');
+    expect(formatBytes(23400000000), '23 GB');
+    expect(formatBytes(2500000000000), '2500 GB');
+  });
 }

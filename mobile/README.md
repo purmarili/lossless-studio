@@ -20,7 +20,13 @@ clips (dissolve, fade to black, flash, slides, zoom); text in five styles with i
 picture-in-picture overlays (videos and photos); music and recorded voice-overs with fades and
 automatic ducking; automatic captions (on-device speech recognition); speech noise reduction;
 stabilization of shaky clips; 360° clips shown as a normal view, a fisheye look or a tiny planet; frame shapes (9:16, 1:1, 16:9 …) with a black or blurred background; undo/redo
-and autosaved projects. Exports are lossless when nothing needs re-encoding.
+and autosaved projects. Exports are lossless when nothing needs re-encoding. An animated GIF is
+turned into a video clip when it is added (`Gif.kt`, `Gif.swift`). Before an export the app shows
+about how large the video will be and how much storage is free.
+
+On iPhone an export only runs while the app is on screen: iOS does not let an app draw video in
+the background. The screen is kept on during an export, and an export that was interrupted starts
+again by itself when the user comes back.
 
 On Android, edits with transitions, overlays or a time-lapse (faster than 8x) are previewed from a quick low-resolution render
 made in the background (Media3's multi-layer preview player is not reliable yet); everything else

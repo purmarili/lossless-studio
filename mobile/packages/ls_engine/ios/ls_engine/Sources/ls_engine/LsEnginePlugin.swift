@@ -230,22 +230,28 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
         exporter?.cancel()
         preview?.pause()
         let name = str("name").isEmpty ? "LosslessStudio.mp4" : str("name")
-        // The export goes on when the user leaves the app (see BackgroundRun).
+        let title = (name as NSString).deletingPathExtension
         let e = Exporter(spec: spec, name: name) { [weak self] event in
           switch event["type"] as? String {
-          case "exportProgress": BackgroundRun.shared.progress(event["progress"] as? Double ?? 0)
-          case "exportDone": BackgroundRun.shared.end(success: true)
-          case "exportError": BackgroundRun.shared.end(success: false)
+          case "exportProgress":
+            if event["restarted"] as? Bool == true { BackgroundRun.shared.begin(title: title) }
+            BackgroundRun.shared.progress(event["progress"] as? Double ?? 0)
+          case "exportWaiting": BackgroundRun.shared.end(success: false)
+          case "exportDone":
+            BackgroundRun.shared.end(success: true)
+            UIApplication.shared.isIdleTimerDisabled = false
+          case "exportError":
+            BackgroundRun.shared.end(success: false)
+            UIApplication.shared.isIdleTimerDisabled = false
           default: break
           }
           self?.emit(event)
         }
         exporter = e
-        BackgroundRun.shared.begin(title: (name as NSString).deletingPathExtension) { [weak self] in
-          self?.exporter?.cancel()
-          self?.exporter = nil
-          self?.emit(["type": "exportError", "message": "The export was stopped before it finished."])
-        }
+        // The screen stays on: when the phone locks, iOS stops the export.
+        UIApplication.shared.isIdleTimerDisabled = true
+        // Lossless exports go on when the user leaves the app (see BackgroundRun).
+        BackgroundRun.shared.begin(title: title)
         e.start()
         result(nil)
       } catch {
@@ -256,7 +262,14 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
       exporter?.cancel()
       exporter = nil
       BackgroundRun.shared.end(success: false)
+      UIApplication.shared.isIdleTimerDisabled = false
       result(nil)
+
+    case "storage":
+      // Free space as iOS counts it for things the user asked for (it can clear caches for these).
+      let home = URL(fileURLWithPath: NSHomeDirectory())
+      let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+      result(["free": values?.volumeAvailableCapacityForImportantUsage ?? Int64(-1)])
 
     case "share":
       guard let url = URL(string: str("uri")), let top = Self.topViewController() else {
@@ -302,7 +315,9 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
     for (index, r) in results.enumerated() {
       let provider = r.itemProvider
       let isMovie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
-      let type = isMovie ? UTType.movie.identifier : UTType.image.identifier
+      // Asking for "an image" may hand out a still copy of a GIF: ask for the GIF itself.
+      let isGif = provider.hasItemConformingToTypeIdentifier(UTType.gif.identifier)
+      let type = isMovie ? UTType.movie.identifier : (isGif ? UTType.gif.identifier : UTType.image.identifier)
       group.enter()
       // The file only exists during this callback, so it is copied before returning.
       provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in

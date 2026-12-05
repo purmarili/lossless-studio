@@ -55,7 +55,8 @@ enum Media {
   // MARK: Import
 
   /// Copies a picked file into the app and returns its probe map. Photos are also turned into
-  /// a 60-second still video so the editor can treat them exactly like clips.
+  /// a 60-second still video so the editor can treat them exactly like clips, and animated GIFs
+  /// into a video of their own length.
   static func importFile(_ src: URL, isImage: Bool, name: String?) throws -> [String: Any] {
     let ext = src.pathExtension.isEmpty ? (isImage ? "jpg" : "mov") : src.pathExtension.lowercased()
     let id = UUID().uuidString
@@ -64,6 +65,12 @@ enum Media {
     let display = name.map { $0.contains(".") ? $0 : "\($0).\(ext)" } ?? src.lastPathComponent
     if !isImage {
       return try probe(uri: scheme + copy.lastPathComponent, name: display)
+    }
+    // An animated GIF becomes a normal clip (see GifVideo); a GIF with one picture stays a photo.
+    let gif = mediaDir.appendingPathComponent("\(id)_gif.mov")
+    if try GifVideo.convert(copy, to: gif) {
+      try? FileManager.default.removeItem(at: copy)
+      return try probe(uri: scheme + gif.lastPathComponent, name: display)
     }
     guard let image = UIImage(contentsOfFile: copy.path) else { throw EngineError("Could not read the photo") }
     let video = mediaDir.appendingPathComponent("\(id)_photo.mov")

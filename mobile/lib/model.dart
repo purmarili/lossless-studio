@@ -16,6 +16,7 @@ class MediaInfo {
   final bool hasAudio, hdr;
   final String? videoMime, audioMime;
   final double fps;
+  final int bitrate; // bits per second, 0 when unknown
 
   MediaInfo({
     required this.uri,
@@ -30,6 +31,7 @@ class MediaInfo {
     this.videoMime,
     this.audioMime,
     this.fps = 30,
+    this.bitrate = 0,
   });
 
   bool get isImage => kind == 'image';
@@ -47,12 +49,13 @@ class MediaInfo {
         videoMime: m['videoMime'] as String?,
         audioMime: m['audioMime'] as String?,
         fps: _d(m['fps'], 30),
+        bitrate: _i(m['bitrate']),
       );
 
   Map<String, dynamic> toJson() => {
         'uri': uri, 'name': name, 'kind': kind, 'durationMs': durationMs,
         'width': width, 'height': height, 'rotation': rotation, 'hasAudio': hasAudio,
-        'hdr': hdr, 'videoMime': videoMime, 'audioMime': audioMime, 'fps': fps,
+        'hdr': hdr, 'videoMime': videoMime, 'audioMime': audioMime, 'fps': fps, 'bitrate': bitrate,
       };
 }
 
@@ -520,4 +523,44 @@ String formatTime(int ms, {bool tenths = false}) {
   final mm = (s ~/ 60).toString().padLeft(2, '0');
   final ss = (s % 60).toString().padLeft(2, '0');
   return tenths ? '$mm:$ss.${(ms % 1000) ~/ 100}' : '$mm:$ss';
+}
+
+// Export size -----------------------------------------------------------------------------------
+
+/// Bits per second the phones use when they re-encode a [w] x [h] video (the same rule as the
+/// Android exporter; the iPhone's encoder picks its own rate, which is close to this).
+int encodeBitrate(int w, int h, {required bool hevc, int sourceBitrate = 0}) {
+  final target = (w * h * 30 * (hevc ? 0.10 : 0.14)).round();
+  return math.max(target, math.min(sourceBitrate, target * 2)).clamp(2000000, 120000000);
+}
+
+/// Roughly how many bytes the exported file will have. [lossless]: the clips are copied, so
+/// the size follows from the originals; otherwise from the encoder's bit rate.
+int estimateExportBytes(Project p, int w, int h, {required bool lossless}) {
+  final videos = [for (final s in p.segments) if (!s.isImage) s];
+  final hevc = videos.any((s) => s.media.videoMime == 'video/hevc' || s.media.hdr);
+  final source = videos.isEmpty ? 0 : videos.first.media.bitrate;
+  final encoded = encodeBitrate(w, h, hevc: hevc, sourceBitrate: source) + 192000;
+  if (!lossless) return (encoded / 8 * p.durationMs / 1000).round();
+  var bytes = 0.0;
+  for (final s in p.segments) {
+    final rate = s.media.bitrate > 0 ? s.media.bitrate + 192000 : encoded;
+    bytes += rate / 8 * (s.outMs - s.inMs) / 1000;
+  }
+  return bytes.round();
+}
+
+/// Free space an export of [bytes] needs: the file is written inside the app first and then
+/// saved to the gallery, so for a moment it exists twice.
+int exportSpaceNeeded(int bytes) => (bytes * 2.1).round();
+
+/// 950 -> "950 bytes", 1500000 -> "1.5 MB", 23400000000 -> "23 GB".
+String formatBytes(int bytes) {
+  if (bytes < 1000) return '$bytes bytes';
+  var v = bytes / 1000;
+  for (final unit in const ['KB', 'MB', 'GB']) {
+    if (v < 999.5 || unit == 'GB') return '${v < 9.95 ? v.toStringAsFixed(1) : v.round()} $unit';
+    v /= 1000;
+  }
+  return '';
 }

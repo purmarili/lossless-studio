@@ -51,6 +51,99 @@ object FreezeFrame {
 }
 
 /**
+ * Writes pictures as an H.264 video file (no sound): [add] for each frame with its time, then
+ * [finish], and always [release].
+ */
+class FrameWriter(out: File, private val w: Int, private val h: Int, fps: Double) {
+    private val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    private val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    private var track = -1
+    private var muxing = false
+    private val bufInfo = MediaCodec.BufferInfo()
+    private val argb = IntArray(w * h)
+
+    init {
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(MediaFormat.KEY_BIT_RATE, (w.toLong() * h * fps * 0.2).toInt().coerceIn(2_000_000, 40_000_000))
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps.roundToInt().coerceAtLeast(1))
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+        enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        enc.start()
+    }
+
+    private fun drain(endOfStream: Boolean) {
+        while (true) {
+            val idx = enc.dequeueOutputBuffer(bufInfo, if (endOfStream) 10_000 else 0)
+            when {
+                idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) return
+                idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    track = muxer.addTrack(enc.outputFormat)
+                    muxer.start()
+                    muxing = true
+                }
+                idx >= 0 -> {
+                    val buf = enc.getOutputBuffer(idx)!!
+                    if (bufInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) bufInfo.size = 0
+                    if (bufInfo.size > 0 && muxing) muxer.writeSampleData(track, buf, bufInfo)
+                    enc.releaseOutputBuffer(idx, false)
+                    if (bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+                }
+            }
+        }
+    }
+
+    /** Adds [frame] (scaled to the video size if needed) at [ptsUs] microseconds. */
+    fun add(frame: Bitmap, ptsUs: Long) {
+        var inIdx = enc.dequeueInputBuffer(100_000)
+        if (inIdx < 0) {
+            drain(false)   // the encoder is full: make room and try once more
+            inIdx = enc.dequeueInputBuffer(1_000_000)
+            if (inIdx < 0) return
+        }
+        val scaled = if (frame.width == w && frame.height == h) frame else Bitmap.createScaledBitmap(frame, w, h, true)
+        scaled.getPixels(argb, 0, w, 0, 0, w, h)
+        val image = enc.getInputImage(inIdx)!!
+        val (yP, uP, vP) = image.planes
+        val yb = yP.buffer
+        val ub = uP.buffer
+        val vb = vP.buffer
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val c = argb[y * w + x]
+                val rr = (c shr 16) and 255
+                val gg = (c shr 8) and 255
+                val bb = c and 255
+                yb.put(y * yP.rowStride + x * yP.pixelStride, (((66 * rr + 129 * gg + 25 * bb + 128) shr 8) + 16).toByte())
+                if (y % 2 == 0 && x % 2 == 0) {
+                    val u = ((-38 * rr - 74 * gg + 112 * bb + 128) shr 8) + 128
+                    val v = ((112 * rr - 94 * gg - 18 * bb + 128) shr 8) + 128
+                    ub.put((y / 2) * uP.rowStride + (x / 2) * uP.pixelStride, u.toByte())
+                    vb.put((y / 2) * vP.rowStride + (x / 2) * vP.pixelStride, v.toByte())
+                }
+            }
+        }
+        enc.queueInputBuffer(inIdx, 0, w * h * 3 / 2, ptsUs, 0)
+        drain(false)
+    }
+
+    /** Ends the video at [endUs]. */
+    fun finish(endUs: Long) {
+        val inIdx = enc.dequeueInputBuffer(1_000_000)
+        if (inIdx >= 0) enc.queueInputBuffer(inIdx, 0, 0, endUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        drain(true)
+    }
+
+    fun release() {
+        try { enc.stop() } catch (_: Exception) {}
+        enc.release()
+        try { if (muxing) muxer.stop() } catch (_: Exception) {}
+        muxer.release()
+    }
+}
+
+/**
  * Renders [inMs, outMs] of a clip backwards into a new H.264 file (picture only: reversed sound
  * is rarely wanted, and the clip keeps its own volume controls for any added audio).
  */
@@ -74,76 +167,9 @@ object Reverser {
         val w = ((info.width * k / 2).roundToInt() * 2).coerceAtLeast(2)
         val h = ((info.height * k / 2).roundToInt() * 2).coerceAtLeast(2)
         val out = Generated.file(ctx, "reversed", "mp4")
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-            setInteger(MediaFormat.KEY_BIT_RATE, (w.toLong() * h * fps * 0.2).toInt().coerceIn(2_000_000, 40_000_000))
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps.roundToInt().coerceAtLeast(1))
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-        }
-        val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        enc.start()
-        val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        var track = -1
-        var muxing = false
-        val bufInfo = MediaCodec.BufferInfo()
+        val writer = FrameWriter(out, w, h, fps)
         val total = last - first + 1
         var written = 0
-        val argb = IntArray(w * h)
-
-        fun drain(endOfStream: Boolean) {
-            while (true) {
-                val idx = enc.dequeueOutputBuffer(bufInfo, if (endOfStream) 10_000 else 0)
-                when {
-                    idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) return
-                    idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        track = muxer.addTrack(enc.outputFormat)
-                        muxer.start()
-                        muxing = true
-                    }
-                    idx >= 0 -> {
-                        val buf = enc.getOutputBuffer(idx)!!
-                        if (bufInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) bufInfo.size = 0
-                        if (bufInfo.size > 0 && muxing) muxer.writeSampleData(track, buf, bufInfo)
-                        enc.releaseOutputBuffer(idx, false)
-                        if (bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
-                    }
-                }
-            }
-        }
-
-        fun encode(frame: Bitmap?, index: Int) {
-            val inIdx = enc.dequeueInputBuffer(100_000)
-            if (inIdx < 0) return
-            val pts = (index * 1_000_000.0 / fps).toLong()
-            if (frame == null) {
-                enc.queueInputBuffer(inIdx, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                return
-            }
-            val scaled = if (frame.width == w && frame.height == h) frame else Bitmap.createScaledBitmap(frame, w, h, true)
-            scaled.getPixels(argb, 0, w, 0, 0, w, h)
-            val image = enc.getInputImage(inIdx)!!
-            val (yP, uP, vP) = image.planes
-            val yb = yP.buffer
-            val ub = uP.buffer
-            val vb = vP.buffer
-            for (y in 0 until h) {
-                for (x in 0 until w) {
-                    val c = argb[y * w + x]
-                    val rr = (c shr 16) and 255
-                    val gg = (c shr 8) and 255
-                    val bb = c and 255
-                    yb.put(y * yP.rowStride + x * yP.pixelStride, (((66 * rr + 129 * gg + 25 * bb + 128) shr 8) + 16).toByte())
-                    if (y % 2 == 0 && x % 2 == 0) {
-                        val u = ((-38 * rr - 74 * gg + 112 * bb + 128) shr 8) + 128
-                        val v = ((112 * rr - 94 * gg - 18 * bb + 128) shr 8) + 128
-                        ub.put((y / 2) * uP.rowStride + (x / 2) * uP.pixelStride, u.toByte())
-                        vb.put((y / 2) * vP.rowStride + (x / 2) * vP.pixelStride, v.toByte())
-                    }
-                }
-            }
-            enc.queueInputBuffer(inIdx, 0, w * h * 3 / 2, pts, 0)
-        }
 
         try {
             // Decode forwards in small chunks (cheap), write each chunk backwards.
@@ -153,21 +179,16 @@ object Reverser {
                 val start = max(first, end - chunk + 1)
                 val frames = r.getFramesAtIndex(start, end - start + 1)
                 for (f in frames.asReversed()) {
-                    encode(upright(f, info.rotation, info.height > info.width), written++)
-                    drain(false)
+                    writer.add(upright(f, info.rotation, info.height > info.width), (written++ * 1_000_000.0 / fps).toLong())
                 }
                 frames.forEach { it.recycle() }
                 onProgress(written.toDouble() / total)
                 end = start - 1
             }
-            encode(null, written)
-            drain(true)
+            writer.finish((written * 1_000_000.0 / fps).toLong())
         } finally {
             r.release()
-            try { enc.stop() } catch (_: Exception) {}
-            enc.release()
-            if (muxing) muxer.stop()
-            muxer.release()
+            writer.release()
         }
         return Media.probe(ctx, Uri.fromFile(out)).copy(name = "Reversed ${info.name}")
     }

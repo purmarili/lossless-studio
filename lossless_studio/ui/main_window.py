@@ -33,9 +33,11 @@ from .workers import (Bus, FilmstripTask, ImportSignals, ImportTask, MergeThread
                       WaveTask)
 
 MEDIA_FILTER = ("Media (" + " ".join(f"*{e}" for e in sorted(VIDEO_EXTENSIONS | IMAGE_EXTENSIONS | AUDIO_EXTENSIONS))
-                + ");;Videos (" + " ".join(f"*{e}" for e in sorted(VIDEO_EXTENSIONS)) + ");;Photos ("
+                + ");;Videos (" + " ".join(f"*{e}" for e in sorted(VIDEO_EXTENSIONS)) + ");;Photos and GIFs ("
                 + " ".join(f"*{e}" for e in sorted(IMAGE_EXTENSIONS)) + ");;All files (*.*)")
 AUDIO_FILTER = "Audio (" + " ".join(f"*{e}" for e in sorted(AUDIO_EXTENSIONS)) + " *.mp4 *.mov);;All files (*.*)"
+# While an export runs, its parts and the joined file exist side by side.
+EXPORT_SPACE = 2.1
 PROJECT_FILTER = "Lossless Studio project (" + " ".join(f"*{e}" for e in projectio.ALL_EXTENSIONS) + ")"
 
 
@@ -1653,8 +1655,10 @@ class MainWindow(QMainWindow):
         if trans:
             lines.append(f"• {trans} transition{'s' if trans != 1 else ''} rendered")
         lines.append("• Sound copied unchanged" if tgt.audio_copy else "• Sound mixed and encoded to AAC")
+        estimate = render.estimate_size(project, tgt)
         text = (f"{self._target_summary(tgt)}\n\n" + "\n".join(lines)
-                + ("\n\n" + "\n".join(tgt.notes) if tgt.notes else ""))
+                + ("\n\n" + "\n".join(tgt.notes) if tgt.notes else "")
+                + "\n\n" + self._space_text(estimate, self.folder or segs[0].clip.folder))
         if ask(self, "Export edited video", text,
                [("cancel", "Cancel", "normal"), ("go", "Choose file and export…", "primary")]) != "go":
             return
@@ -1662,7 +1666,7 @@ class MainWindow(QMainWindow):
         out = self._ask_output(clips, lossless=tgt.audio_copy, default_ext=tgt.ext, export=True)
         if out is None:
             return
-        if not self._check_space(list({c.id: c for c in clips}.values()), out, 1.6):
+        if not self._check_space([], out, EXPORT_SPACE, estimate):
             return
         texts = {t.id: text_render(t, tgt.width, tgt.height) for t in project.texts if t.active}
 
@@ -1683,7 +1687,7 @@ class MainWindow(QMainWindow):
         filters = [f"{label} (*{ext})" for ext, label in formats]
         first = next((c for c in clips if not c.is_image), clips[0])
         stamp = first.recorded.astimezone().strftime("%Y-%m-%d %H-%M") if first.recorded else "video"
-        folder = self.folder or first.path.parent
+        folder = self.folder or first.folder
         word = "edited" if export else "merged"
         suggestion = folder / f"{folder.name} – {word} {stamp}{default_ext}"
         while True:
@@ -1723,8 +1727,22 @@ class MainWindow(QMainWindow):
                     continue
             return out
 
-    def _check_space(self, clips, out: Path, factor: float) -> bool:
-        need = sum(c.size for c in clips) * factor
+    def _space_text(self, estimate: int, folder: Path) -> str:
+        """Lines for the export question: size of the result and free space where it is
+        likely to be saved (the folder offered in the save dialog)."""
+        text = f"Size of the video: about {fmt_size(estimate)}"
+        try:
+            free = shutil.disk_usage(folder).free
+        except OSError:
+            return text
+        text += f"\nFree space on {folder.drive or folder}: {fmt_size(free)}"
+        if free < estimate * EXPORT_SPACE:
+            text += (f"\n⚠ That is not enough: the export needs about {fmt_size(estimate * EXPORT_SPACE)} "
+                     "while it runs. Free some space or save to another drive.")
+        return text
+
+    def _check_space(self, clips, out: Path, factor: float, size: float | None = None) -> bool:
+        need = (sum(c.size for c in clips) if size is None else size) * factor
         try:
             free = shutil.disk_usage(out.parent).free
         except OSError:

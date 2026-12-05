@@ -93,7 +93,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                 } catch (_: Exception) {
                     // Not every provider grants lasting access; the URI still works this session.
                 }
-                try { Media.probe(ctx, uri).toMap() } catch (_: Exception) { null }
+                try { Media.import(ctx, uri).toMap() } catch (_: Exception) { null }
             }
         }
     }
@@ -116,7 +116,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
             "importPath" -> {
                 // What the pickers return, for a file path (used by the automated tests).
                 val file = java.io.File(call.argument<String>("path")!!)
-                background(result) { Media.probe(ctx, Uri.fromFile(file)).toMap() }
+                background(result) { Media.import(ctx, Uri.fromFile(file)).toMap() }
             }
             "pickAudio" -> {
                 pendingPick?.success(emptyList<Any>())
@@ -229,9 +229,10 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                                 ExportService.stop(ctx, finished = inBackground)
                                 emit(mapOf("type" to "exportDone", "uri" to uri.toString(), "how" to how))
                             } catch (e: Exception) {
+                                val message = if (outOfSpace(e)) NO_SPACE else (e.message ?: e.toString())
                                 keepAwake(false)
-                                ExportService.stop(ctx, error = if (inBackground) (e.message ?: e.toString()) else null)
-                                emit(mapOf("type" to "exportError", "message" to (e.message ?: e.toString())))
+                                ExportService.stop(ctx, error = if (inBackground) message else null)
+                                emit(mapOf("type" to "exportError", "message" to message))
                             }
                         }
                     },
@@ -243,6 +244,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                 ).also { it.start() }
                 result.success(null)
             }
+            "storage" -> background(result) { mapOf("free" to Media.freeBytes(ctx)) }
             "cancelExport" -> {
                 keepAwake(false)
                 ExportService.stop(ctx)

@@ -69,6 +69,7 @@ You don't need a folder. On the start screen click **＋ Add videos one by one�
 - **Order:** when you add several files at once, they're put in recording order. Untick *Put several new clips in recording order* in the arrow menu to keep your own selection order.
 - **Speed:** files are read in the background, so adding many doesn't freeze the app.
 - **Mixed files:** videos, photos and sound files can be added together, and each goes to the right track.
+- **Animated GIFs** are turned into a normal video clip when you add them (same size and timing, no sound, see-through areas black). After that you can trim them, change their speed or use them as picture-in-picture like any other clip. Copy the clip on the timeline to repeat it. A GIF with a single picture is a photo.
 - **✓ on a tile** means that clip is already on the timeline.
 - **Lossless merge:** if you only add clips and edit nothing, the button stays **Merge Videos** and the result is a lossless merge.
 
@@ -199,7 +200,7 @@ Apple spatial audio can only be stored in **MOV**. MP4 and MKV can't hold it, so
 - Joins are checked for: video codec, resolution, pixel format and bit depth, scan type, audio codec, sample rate, channel layout and track count. Frame rate, codec profile, orientation and encoder headers are checked too, and only produce warnings.
 - **Verified.** After merging, the output is probed and its duration is checked against the sum of the clips. The test suite (below) proves that every decoded frame is pixel-identical and every audio packet is byte-identical.
 - 4K/60 fps, 10-bit HEVC (iPhone/Android), rotation flags and the `hvc1` tag (needed by Apple players) are all preserved. The first clip's `creation_time` is copied to the output.
-- **Large files.** FFmpeg streams the data from disk to disk, so RAM use stays small whatever the file size. Free disk space is checked before starting.
+- **Large files.** FFmpeg streams the data from disk to disk, so RAM use stays small whatever the file size. Before an edited export starts, the export dialog shows about how large the video will be and how much space is free; it warns when that is not enough. The size is an estimate: re-encoded parts depend on the picture. Free disk space is checked again once you have chosen where to save.
 - **Unicode file names** in Georgian, Russian or any other script, plus apostrophes and spaces, are fully supported.
 
 ## Safety

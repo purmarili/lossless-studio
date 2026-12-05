@@ -54,12 +54,24 @@ object Media {
         return uri.lastPathSegment ?: "media"
     }
 
+    /**
+     * What the pickers return for [uri]: its properties, or for an animated GIF the video clip
+     * it is turned into (see [GifVideo]).
+     */
+    fun import(ctx: Context, uri: Uri): MediaInfo {
+        val name = displayName(ctx, uri)
+        if (ctx.contentResolver.getType(uri) == "image/gif" || name.lowercase().endsWith(".gif")) {
+            GifVideo.convert(ctx, uri, name)?.let { return it }
+        }
+        return probe(ctx, uri)
+    }
+
     fun probe(ctx: Context, uri: Uri): MediaInfo {
         val type = ctx.contentResolver.getType(uri) ?: ""
         val name = displayName(ctx, uri)
         val lower = name.lowercase()
         val isImage = type.startsWith("image/") ||
-            listOf(".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp").any { lower.endsWith(it) }
+            listOf(".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".gif").any { lower.endsWith(it) }
         if (isImage) return probeImage(ctx, uri, name)
 
         val r = MediaMetadataRetriever()
@@ -196,6 +208,13 @@ object Media {
         } finally {
             ex.release()
         }
+    }
+
+    /** Free bytes where the app keeps its files (exports are written there before they are saved). */
+    fun freeBytes(ctx: Context): Long = try {
+        android.os.StatFs(ctx.filesDir.path).availableBytes
+    } catch (_: Exception) {
+        -1L
     }
 
     /** Copies [file] into Movies/Lossless Studio and returns its gallery URI. */

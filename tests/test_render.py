@@ -314,6 +314,80 @@ class RenderTests(unittest.TestCase):
         t = frame_times(self.out / "mixed_trans.mov")
         self.assertTrue(all(y > x for x, y in zip(t, t[1:])))
 
+    def test_animated_gif_becomes_a_video_clip(self):
+        import os
+        from unittest import mock
+        from lossless_studio import projectio
+        from lossless_studio.media import load_gif
+        r = self.root
+        gen = [ff.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"]
+        # 2 s at 12.5 pictures a second, odd size, black made see-through
+        subprocess.run(gen + ["-i", "testsrc2=size=322x242:rate=25/2:duration=2", "-vf",
+                              "format=rgba,crop=321:241,colorkey=black:0.1:0,split[a][b];"
+                              "[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse",
+                              str(r / "anim.gif")], check=True)
+        subprocess.run(gen + ["-i", "testsrc2=size=320x240:rate=1:duration=1", "-frames:v", "1",
+                              str(r / "still.gif")], check=True)
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(r / "appdata")}):
+            self.assertIsNone(load_gif(r / "still.gif"), "one picture: a photo")
+            clip = load_gif(r / "anim.gif")
+            self.assertIsNone(clip.error, clip.error)
+            self.assertFalse(clip.is_image)
+            self.assertEqual(clip.name, "anim.gif")
+            self.assertEqual(clip.folder, r)
+            self.assertEqual((clip.v.codec, clip.v.pix_fmt), ("h264", "yuv420p"))
+            self.assertEqual((clip.v.width, clip.v.height), (322, 242))       # even, not scaled
+            self.assertFalse(clip.audio)
+            self.assertAlmostEqual(clip.duration, 2.0, delta=0.05)
+            self.assertEqual(len(decoded_hashes(clip.path)), 25)
+            stamp = clip.path.stat().st_mtime_ns
+            self.assertEqual(load_gif(r / "anim.gif").path, clip.path)
+            self.assertEqual(clip.path.stat().st_mtime_ns, stamp, "converted only once")
+
+            # an ordinary clip: trimmed and sped up, next to a camera clip
+            seg = Segment(clip)
+            seg.edit.start, seg.edit.end, seg.edit.speed = 0.4, 1.6, 2.0
+            proj = Project([seg, Segment(self.clips["h264b"])])
+            res, m = self.render(proj, "gif.mp4")
+            self.assertAlmostEqual(m.duration, 0.6 + 4, delta=0.15)
+
+            # a saved project finds the clip again, also after the cache was emptied
+            projectio.save(proj, r / "gif.lsproj")
+            clip.path.unlink()
+            again, _, missing = projectio.load(r / "gif.lsproj", lambda p: image_clip(p, 16, 9))
+            self.assertEqual(missing, [])
+            c2 = again.segments[0].clip
+            self.assertTrue(c2.path.exists())
+            self.assertEqual((c2.source, c2.error), (r / "anim.gif", None))
+            self.assertAlmostEqual(again.segments[0].length, 0.6, delta=0.01)
+
+    def test_estimated_size(self):
+        clip = self.clips["h264"]
+        # copied: the size of the clip, or of the part that is kept
+        p = Project([Segment(clip)])
+        tgt = render.make_target(p)
+        self.assertAlmostEqual(render.estimate_size(p, tgt) / clip.size, 1.0, delta=0.02)
+        half = Segment(clip)
+        half.edit.start, half.edit.end = 2.0, 6.0
+        p = Project([half])
+        self.assertAlmostEqual(render.estimate_size(p, render.make_target(p)) / clip.size, 0.5, delta=0.02)
+        # re-encoded: follows the picture size and the length
+        sizes = {}
+        for preset in ("720p", "1080p", "4k"):
+            p = Project([Segment(clip)], preset=preset)
+            sizes[preset] = render.estimate_size(p, render.make_target(p))
+        self.assertGreater(sizes["720p"], 0)
+        p = Project([Segment(clip), Segment(clip)], preset="720p")
+        self.assertAlmostEqual(render.estimate_size(p, render.make_target(p)) / sizes["720p"], 2.0, delta=0.05)
+        big = self.clips["hlg"]                       # 1280x720 source
+        small, large = (render.encode_bitrate(render.make_target(Project([Segment(big)], preset=k)), 30)
+                        for k in ("720p", "1080p"))
+        self.assertGreater(large, small)
+        # the right order of size: 1080p30 at high quality is some megabits per second
+        fake = render.make_target(Project([Segment(big)], preset="1080p"))
+        fake.width, fake.height = 1920, 1080
+        self.assertTrue(6e6 < render.encode_bitrate(fake, 30) < 30e6, render.encode_bitrate(fake, 30))
+
     def test_preview_frame(self):
         seg = Segment(self.clips["hlg"])
         seg.edit.look = "bw"

@@ -832,6 +832,39 @@ def _needs_encode(seg: Segment, target: Target) -> bool:
             or seg.edit.has_visual)
 
 
+def encode_bitrate(target: Target, fps: float) -> float:
+    """Rough video bit rate (bits per second) of a part re-encoded for *target*.
+
+    Constant-quality encoding has no fixed rate: it depends on the picture. This is a typical
+    figure for camera footage, good for "about 1.2 GB", not for exact numbers."""
+    fps = fps or 30.0
+    pixels = max(1, target.width * target.height)
+    bpp = 0.10 * 2 ** ((23 - target.crf) / 6)         # x264 at crf 23: about 0.1 bit per pixel
+    if target.codec == "hevc":
+        bpp *= 0.85                                   # x265 at the same crf number is a little smaller
+    if target.ten_bit:
+        bpp *= 1.1
+    bpp *= (pixels / (1920 * 1080)) ** -0.25          # large pictures need fewer bits per pixel
+    return bpp * pixels * 30 * (fps / 30) ** 0.75     # extra frames are cheap
+
+
+def estimate_size(project: Project, target: Target) -> int:
+    """Rough size of the exported file in bytes (see encode_bitrate)."""
+    audio = 0.0 if target.audio_copy else float(target.audio_bitrate.rstrip("k")) * 1000
+    total = 0.0
+    for i, seg in enumerate(project.segments):
+        clip = seg.clip
+        length = max(0.0, seg.length - project.transition_after(i))    # a transition shows two clips at once
+        if not _needs_encode(seg, target) and clip.duration > 0:
+            total += clip.size / clip.duration * length                # copied: the clip's own rate
+            continue
+        fps = float(target.fps or _fps_for(target, seg))
+        total += encode_bitrate(target, fps) / 8 * length
+        if target.audio_copy and clip.audio and clip.duration > 0:
+            total += min(clip.size / clip.duration, 320_000 / 8) * length
+    return int(total + audio / 8 * project.duration)
+
+
 def _layer_intervals(project: Project) -> list[tuple[float, float]]:
     iv = [(t.start, t.end) for t in project.texts if t.active]
     iv += [(o.start, o.end) for o in project.overlays if o.duration > 0]

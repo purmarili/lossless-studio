@@ -4,14 +4,14 @@ What each app can do today, what is missing, and what could come next. Details o
 features work are in [README.md](README.md) (Windows) and [mobile/README.md](mobile/README.md)
 (phones).
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-05.
 
 ## Where each app is
 
 | App | Version | Status |
 |---|---|---|
-| Windows | 1.6.0 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. |
-| iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (time-lapse speeds) is in the code, not yet submitted. |
+| Windows | 1.7.0 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. |
+| iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (export fix, time-lapse speeds, GIFs, size before export) is in the code, not yet submitted. |
 | Android | 1.0.0 | Closed test on Google Play. Production needs 12 testers for 14 days. Version 1.1.0 is in the code, not yet uploaded. |
 
 ## What the apps can do
@@ -30,8 +30,9 @@ Last updated: 2026-12-04.
 | Export sizes | Original, 4K HEVC, 1080p, 720p | Original, 4K, 1080p, 720p | Original, 4K, 1080p, 720p | |
 | Frame shapes (9:16, 1:1, 4:5 …), black or blurred background | ✅ | ✅ | ✅ | |
 | Says before export what is copied and what is re-encoded | ✅ | ✅ | ✅ | |
+| Shows the expected size and the free space before export | ✅ | ✅ | ✅ | An estimate ("about"); warns when it may not fit |
 | Result checked after export | ✅ | ❌ | ❌ | Windows compares durations and the joins with the original |
-| Export continues in the background | ✅ | ✅ | ➖ | iPhone: only as long as iOS allows |
+| Export continues in the background | ✅ | ✅ | ❌ | iPhone: the app has to stay open (the screen is kept on). An export that iOS interrupts starts again when you come back |
 
 ### Editing
 
@@ -42,6 +43,7 @@ Last updated: 2026-12-04.
 | Fast time-lapse export (key frames only) | ✅ | ❌ | ❌ | Phones decode every frame, so a very long recording takes long |
 | Play backwards | ✅ | ✅ | ✅ | |
 | Freeze frame, photos as clips | ✅ | ✅ | ✅ | |
+| Animated GIFs as clips | ✅ | ✅ | ✅ | Turned into a video when added, then edited like any clip. Plays once; duplicate the clip to repeat it |
 | Colour: brightness, contrast, saturation, warmth, filters | ✅ | ✅ | ✅ | |
 | Rotate, mirror, fit or fill | ✅ | ✅ | ✅ | |
 | Sharpen, blur, vignette, fade from/to black | ✅ | ✅ | ✅ | |
@@ -78,6 +80,12 @@ Last updated: 2026-12-04.
 * **Android: time-lapse preview.** A clip faster than 8× is previewed from a quick low-resolution
   render made in the background ("Preparing the preview"); until it is ready, the start of the clip
   is shown at 2×. For a very long recording that render takes long. The export is not affected.
+* **iPhone: exports stop when the app leaves the screen.** iOS does not let the app draw the
+  picture in the background. Version 1.0.0 reported this as a failed export, also when the phone
+  simply locked itself during a long export. From 1.1.0 the screen stays on, and an interrupted
+  export starts again from the beginning when the app is back on screen.
+* **Export size** before a re-encoded export is an estimate and can be clearly off, mostly on
+  iPhone, where the system encoder chooses the bit rate.
 * **iPhone: time-lapse preview** has only been tried on a simulator with a short clip. With a long
   recording at 100× it may stutter; the export is not affected.
 * **Android:** a clip's zoom and stabilization also move picture-in-picture layers and the
@@ -111,7 +119,7 @@ In rough order. Nothing here is promised.
 
 **Next**
 
-1. Ship phone version 1.1.0 (time-lapse speeds) to the App Store and to the Google Play test.
+1. Ship phone version 1.1.0 (export fix, time-lapse speeds, GIFs) to the App Store and to the Google Play test.
 2. Google Play production: 12 testers for 14 days, then apply.
 3. Sign the Windows app (Microsoft Store or a signing service for open-source projects) so the
    SmartScreen warning goes away.
@@ -124,7 +132,9 @@ In rough order. Nothing here is promised.
 7. iPhone: keep HDR in re-encoded exports.
 8. Windows: GPU encoding as an option for faster exports.
 9. Full-screen preview on phones (landscape).
-10. Fix the Android problems listed above.
+10. iPhone: exports that survive leaving the app (written in parts, so an interrupted export
+    continues instead of starting again).
+11. Fix the Android problems listed above.
 
 **Later, if there is interest**
 
