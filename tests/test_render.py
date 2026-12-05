@@ -388,6 +388,25 @@ class RenderTests(unittest.TestCase):
         fake.width, fake.height = 1920, 1080
         self.assertTrue(6e6 < render.encode_bitrate(fake, 30) < 30e6, render.encode_bitrate(fake, 30))
 
+    def test_file_info(self):
+        from lossless_studio.media import clip_info
+        hdr = dict(clip_info(probe(self.root / "hlg.mov")))
+        self.assertEqual(hdr["File"], "hlg.mov")
+        self.assertEqual(hdr["Kind"], "Video")
+        self.assertEqual(hdr["Resolution"], "720×1280 HD")       # as shown, not as stored
+        self.assertIn("HEVC", hdr["Video"])
+        self.assertIn("10-bit", hdr["Video"])
+        self.assertEqual(hdr["HDR"], "HLG")
+        self.assertIn("90°", hdr["Rotation"])
+        self.assertEqual(hdr["Frame rate"], "30 fps")
+        self.assertTrue(hdr["Length"].startswith("0:04"))
+        self.assertIn("bit/s", hdr["Bit rate"])
+        self.assertIn("48 kHz", hdr["Sound"])
+        music = dict(clip_info(probe(self.root / "music.m4a")))
+        self.assertEqual(music["Kind"], "Audio")
+        self.assertIn("stereo", music["Sound"])
+        self.assertNotIn("Resolution", music)
+
     def test_preview_frame(self):
         seg = Segment(self.clips["hlg"])
         seg.edit.look = "bw"

@@ -11,7 +11,7 @@ Last updated: 2026-12-05.
 | App | Version | Status |
 |---|---|---|
 | Windows | 1.7.0 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. |
-| iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (export fix, time-lapse speeds, GIFs, size before export) is in the code, not yet submitted. |
+| iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (export fix, time-lapse speeds, GIFs, size before export, Info) is in the code, not yet submitted. |
 | Android | 1.0.0 | Closed test on Google Play. Production needs 12 testers for 14 days. Version 1.1.0 is in the code, not yet uploaded. |
 
 ## What the apps can do
@@ -67,6 +67,7 @@ Last updated: 2026-12-05.
 |---|---|---|---|---|
 | Live preview of the whole edit | ✅ | ➖ | ✅ | Android: edits with transitions, overlays or a time-lapse play from a quick low-resolution render |
 | Full-screen preview | ✅ | ❌ | ❌ | Windows: F11, the button under the picture, or a double-click |
+| Info about a file (size, resolution, length, format, sound) | ✅ | ✅ | ✅ | Windows: the Info button, right-click or Alt+Enter. Phones: the Info tool of a selected clip |
 | Projects saved and reopened | ✅ file | ✅ automatic | ✅ automatic | Projects cannot be moved between the Windows and phone apps |
 | Whole folder in recording order | ✅ | ❌ | ❌ | |
 | Media panel, drag and drop | ✅ | ❌ | ❌ | |

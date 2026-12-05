@@ -125,7 +125,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
             }
             "probe" -> {
                 val uri = Uri.parse(call.argument<String>("uri"))
-                background(result) { Media.probe(ctx, uri).toMap() }
+                background(result) { Media.probe(ctx, uri).toMap() + ("size" to Media.fileSize(ctx, uri)) }
             }
             "thumbnails" -> {
                 val uri = Uri.parse(call.argument<String>("uri"))

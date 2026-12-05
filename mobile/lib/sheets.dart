@@ -37,6 +37,39 @@ Future<void> _toolSheet(EditorScreenState ed, String title, Widget Function(Stat
   ed.commit();
 }
 
+/// What is known about a clip's file: size, resolution, length and so on.
+Future<void> showInfoSheet(EditorScreenState ed, MediaInfo m, {int? usedMs, int? timelineMs, double speed = 1}) async {
+  Map<String, dynamic> details = const {};
+  try {
+    details = await Engine.details(m.uri);
+  } catch (_) {
+    // The file cannot be read right now: show what the project remembers.
+  }
+  if (!ed.mounted) return;
+  final rows = infoRows(m, details, usedMs: usedMs, timelineMs: timelineMs, speed: speed);
+  await showModalBottomSheet<void>(
+    context: ed.context,
+    isScrollControlled: true,
+    builder: (c) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Info', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          for (final (label, value) in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(width: 120, child: Text(label, style: const TextStyle(color: Colors.white70))),
+                Expanded(child: SelectableText(value, key: Key('info-$label'))),
+              ]),
+            ),
+        ]),
+      ),
+    ),
+  );
+}
+
 Widget _slider({
   required String label,
   required double value,

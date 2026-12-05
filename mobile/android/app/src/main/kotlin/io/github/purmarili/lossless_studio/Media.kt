@@ -210,6 +210,19 @@ object Media {
         }
     }
 
+    /** Size of the file behind [uri] in bytes, 0 when it cannot be told. */
+    fun fileSize(ctx: Context, uri: Uri): Long {
+        try {
+            if (uri.scheme == "file") return File(uri.path ?: return 0).length()
+            ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { if (it.length > 0) return it.length }
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) return c.getLong(0)
+            }
+        } catch (_: Exception) {
+        }
+        return 0
+    }
+
     /** Free bytes where the app keeps its files (exports are written there before they are saved). */
     fun freeBytes(ctx: Context): Long = try {
         android.os.StatFs(ctx.filesDir.path).availableBytes

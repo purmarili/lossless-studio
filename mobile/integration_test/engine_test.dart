@@ -232,6 +232,13 @@ void main() {
     expect(out.durationMs, inInclusiveRange(4900, 5600));
   });
 
+  testWidgets('the engine reports the size and sound format of a file', (_) async {
+    final d = await Engine.details(video.uri);
+    expect(d['size'], inInclusiveRange(videoBytes.length - 16, videoBytes.length + 16));
+    expect(d['sampleRate'], greaterThan(8000));
+    expect(d['channels'], greaterThan(0));
+  });
+
   testWidgets('the phone reports its free storage', (_) async {
     expect(await Engine.freeBytes(), greaterThan(0));
   });

@@ -66,6 +66,7 @@ class Timeline(QWidget):
     request_split = Signal()
     request_delete = Signal()
     request_duplicate = Signal()
+    request_info = Signal(str, str)           # kind, id: show the properties of this item's file
     media_dropped = Signal(object, str, object)   # items, "ids" | "paths", destination
 
     def __init__(self, thumb: Callable[[str], QPixmap | None], strip: Callable[[str], QPixmap | None],
@@ -603,7 +604,14 @@ class Timeline(QWidget):
         a_dup = m.addAction("Duplicate")
         m.addSeparator()
         a_del = m.addAction("Delete\tDel")
+        a_info = None
+        if h.kind in ("segment", "overlay", "audio"):
+            m.addSeparator()
+            a_info = m.addAction("Info\tAlt+Enter")
         act = m.exec(gpos)
+        if a_info is not None and act == a_info:
+            self.request_info.emit(h.kind, h.id)
+            return
         if act == a_split:
             self.request_split.emit()
         elif act == a_dup:

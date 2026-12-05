@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
-                               QRadioButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QPushButton, QRadioButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import compat
 from . import theme
@@ -205,6 +205,64 @@ class FrameRateDialog(QDialog):
     def exec_choice(self):
         self.exec()
         return self.choice
+
+
+class InfoDialog(QDialog):
+    """Properties of one file: a title and rows of label and value. The values can be
+    selected, and "Copy" puts everything on the clipboard."""
+
+    def __init__(self, parent, title: str, rows: list[tuple[str, str]]):
+        super().__init__(parent)
+        self.setWindowTitle("Info")
+        self.setMinimumWidth(520)
+        self.rows = list(rows)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 22, 24, 20)
+        lay.setSpacing(12)
+        t = QLabel(title)
+        t.setObjectName("dialogTitle")
+        t.setWordWrap(True)
+        t.setTextFormat(Qt.TextFormat.PlainText)
+        lay.addWidget(t)
+
+        frame = QFrame()
+        frame.setObjectName("panel")
+        grid = QGridLayout(frame)
+        grid.setContentsMargins(14, 12, 14, 12)
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(7)
+        grid.setColumnStretch(1, 1)
+        for i, (label, value) in enumerate(self.rows):
+            k = QLabel(label)
+            k.setObjectName("muted")
+            k.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+            v = QLabel(value)
+            v.setTextFormat(Qt.TextFormat.PlainText)
+            v.setWordWrap(True)
+            v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            grid.addWidget(k, i, 0)
+            grid.addWidget(v, i, 1)
+        lay.addWidget(frame)
+
+        row = QHBoxLayout()
+        self.copy_btn = QPushButton("Copy")
+        self.copy_btn.clicked.connect(self._copy)
+        row.addWidget(self.copy_btn)
+        row.addStretch(1)
+        ok = QPushButton("Close")
+        ok.setObjectName("primary")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        row.addWidget(ok)
+        lay.addSpacing(4)
+        lay.addLayout(row)
+
+    def text(self) -> str:
+        return "\n".join(f"{k}: {v}" for k, v in self.rows)
+
+    def _copy(self):
+        QApplication.clipboard().setText(self.text())
+        self.copy_btn.setText("Copied")
 
 
 DUPLICATE_KEY = "duplicate"

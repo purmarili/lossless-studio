@@ -21,7 +21,7 @@ from ..media import (AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, Clip,
 from ..project import (PRESETS, STILL_LENGTH, AudioItem, OverlayItem, Project, Segment, TextItem)
 from . import theme
 from .clip_list import ID_ROLE, BinDelegate, BinList
-from .dialogs import FrameRateDialog, ask, inform
+from .dialogs import FrameRateDialog, InfoDialog, ask, inform
 from .inspector import Inspector
 from .mediaimport import load_photo
 from .preview import Preview, fmt_time
@@ -227,6 +227,8 @@ class MainWindow(QMainWindow):
         sc("Ctrl+Shift+O", self.open_project)
         sc("Ctrl+I", lambda: self.add_media("end"))
         sc("Ctrl+Shift+I", lambda: self.add_media("playhead"))
+        sc("Alt+Return", lambda: self.stack.currentIndex() == 2 and self.show_info())
+        sc("Alt+Enter", lambda: self.stack.currentIndex() == 2 and self.show_info())
         sc(Qt.Key.Key_Space, self._space)
         sc(Qt.Key.Key_S, self.split_here)
         sc(Qt.Key.Key_I, self.set_in_here)
@@ -423,6 +425,7 @@ class MainWindow(QMainWindow):
         tool("🗑 Delete", "Delete the selected item (Del)", self.delete_selected)
         tool("⧉ Duplicate", "Duplicate the selected item", self.duplicate_selected)
         tool("❄ Freeze", "Insert a freeze frame at the playhead (F)", self.freeze_here)
+        tool("ⓘ Info", "Size, resolution, length and more of the selected item (Alt+Enter)", self.info_button)
         bar.addSpacing(14)
         tool("T  Text", "Add a text at the playhead (T)", self.add_text)
         tool("♪ Music", "Add music or a sound", self.add_music)
@@ -442,6 +445,7 @@ class MainWindow(QMainWindow):
         self.timeline.request_split.connect(self.split_here)
         self.timeline.request_delete.connect(self.delete_selected)
         self.timeline.request_duplicate.connect(self.duplicate_selected)
+        self.timeline.request_info.connect(self.show_info)
         self.timeline.media_dropped.connect(self._on_media_dropped)
         tscroll = QScrollArea()
         tscroll.setWidgetResizable(True)
@@ -857,6 +861,7 @@ class MainWindow(QMainWindow):
         m.addAction("Insert at the playhead", lambda: self.add_selected_to_timeline("playhead"))
         m.addAction("Add as picture-in-picture", self.add_selected_as_overlay)
         m.addSeparator()
+        m.addAction("Info\tAlt+Enter", lambda: self.show_clip_info(self.clips.get(ids[0])))
         m.addAction("Show in folder", lambda: subprocess.Popen(["explorer", "/select,", str(self.clips[ids[0]].path)]))
         m.addAction("Remove from media panel\tDel", self.remove_from_library)
         m.exec(self.list.viewport().mapToGlobal(pos))
@@ -951,6 +956,64 @@ class MainWindow(QMainWindow):
         coll = {"segment": p.segments, "transition": p.segments, "text": p.texts,
                 "overlay": p.overlays, "audio": p.audios}.get(kind, [])
         return next((x for x in coll if x.id == id_), None)
+
+    # ------------------------------------------------------------ file info
+    def show_clip_info(self, clip, extra=None):
+        """Dialog with the properties of a file; *extra* rows describe its use on the timeline."""
+        if clip is None:
+            return
+        from ..media import clip_info
+        self.info_dialog = InfoDialog(self, clip.name, clip_info(clip) + list(extra or []))
+        self.info_dialog.exec()
+
+    def info_button(self):
+        """The toolbar's Info button: tells the user what to do when nothing is selected."""
+        kind, _ = self.sel
+        if kind not in ("segment", "overlay", "audio") and not self.list.selected_ids():
+            from PySide6.QtGui import QCursor
+            from PySide6.QtWidgets import QToolTip
+            QToolTip.showText(QCursor.pos(), "Select a clip on the timeline or in the media panel first.", self)
+            return
+        self.show_info()
+
+    def show_info(self, kind: str = "", id_: str = ""):
+        """Info for an item on the timeline, or for what is selected (timeline first, then
+        the media panel)."""
+        from ..media import fmt_duration, probe
+        if not kind:
+            kind, id_ = self.sel
+        item = self._find(kind, id_) if self.project is not None and kind in ("segment", "overlay", "audio") else None
+        if item is None:
+            ids = self.list.selected_ids()
+            if ids:
+                self.show_clip_info(self.clips.get(ids[0]))
+            return
+
+        def secs(t):
+            return f"{fmt_duration(t)} ({t:.2f} s)"
+
+        if kind == "segment":
+            extra = [("On the timeline", secs(item.length))]
+            if item.kind == "freeze":
+                extra.append(("Used part", f"freeze frame at {item.still_at:.2f} s"))
+            elif not item.is_still:
+                if item.trimmed:
+                    extra.append(("Used part", f"{item.src_in:.2f} s to {item.src_out:.2f} s of the file"))
+                if abs(item.speed - 1) > 1e-6:
+                    extra.append(("Speed", f"{item.speed:g}×" + (", backwards" if item.edit.reverse else "")))
+            self.show_clip_info(item.clip, extra)
+        elif kind == "overlay":
+            extra = [("On the timeline", secs(item.duration))]
+            if item.kind == "video" and item.src_in > 0.01:
+                extra.append(("Used part", f"from {item.src_in:.2f} s of the file"))
+            self.show_clip_info(item.clip, extra)
+        elif kind == "audio":
+            clip = probe(item.path)
+            names = {"music": "Music", "voice": "Voice-over", "sound": "Sound"}
+            extra = [("Used as", names.get(item.kind, item.kind))]
+            if item.duration > 0:
+                extra.append(("On the timeline", secs(item.duration)))
+            self.show_clip_info(clip, extra)
 
     def _select(self, kind: str, id_: str):
         self.sel = (kind, id_)

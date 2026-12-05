@@ -884,6 +884,8 @@ class EditorScreenState extends State<EditorScreen> {
         if (!seg.isImage) _Tool(Icons.history, seg.isReversed ? 'Forwards' : 'Reverse', reverseSelected),
         _Tool(Icons.copy, 'Duplicate', duplicateSelected),
         _Tool(Icons.swap_horiz, 'Reorder', () => showReorderSheet(this)),
+        _Tool(Icons.info_outline, 'Info',
+            () => showInfoSheet(this, seg.media, usedMs: seg.outMs - seg.inMs, timelineMs: seg.lengthMs, speed: seg.isImage ? 1 : seg.speed)),
         _Tool(Icons.delete_outline, 'Delete', deleteSelected),
       ];
     }
@@ -902,6 +904,8 @@ class EditorScreenState extends State<EditorScreen> {
       return [
         _Tool(Icons.opacity, 'Opacity', () => showOverlaySheet(this, ov)),
         if (!ov.isImage) _Tool(ov.muted ? Icons.volume_off : Icons.volume_up, 'Volume', () => showOverlaySheet(this, ov)),
+        _Tool(Icons.info_outline, 'Info',
+            () => showInfoSheet(this, ov.media, usedMs: ov.outMs - ov.inMs, timelineMs: ov.outMs - ov.inMs)),
         _Tool(Icons.copy, 'Duplicate', duplicateSelected),
         _Tool(Icons.delete_outline, 'Delete', deleteSelected),
       ];
@@ -917,6 +921,7 @@ class EditorScreenState extends State<EditorScreen> {
             commit();
           }),
         if (!au.isVoice) _Tool(Icons.library_music_outlined, 'Replace', () => replaceMusic(au)),
+        _Tool(Icons.info_outline, 'Info', () => showInfoSheet(this, au.media)),
         _Tool(Icons.copy, 'Duplicate', duplicateSelected),
         _Tool(Icons.delete_outline, 'Delete', deleteSelected),
       ];

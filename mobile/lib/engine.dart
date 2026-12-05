@@ -36,6 +36,11 @@ class Engine {
   static Future<MediaInfo> probe(String uri) async =>
       MediaInfo.fromMap((await _m.invokeMethod<Map>('probe', {'uri': uri}))!);
 
+  /// Everything the phone can tell about a file, as the engine reports it (for the Info sheet):
+  /// the [MediaInfo] fields plus size (bytes), sampleRate and channels.
+  static Future<Map<String, dynamic>> details(String uri) async =>
+      Map<String, dynamic>.from((await _m.invokeMethod<Map>('probe', {'uri': uri}))!);
+
   static Future<List<Uint8List?>> thumbnails(String uri, bool image, List<int> timesMs,
       {int maxWidth = 160, int maxHeight = 160}) async {
     final r = await _m.invokeMethod<List>('thumbnails',

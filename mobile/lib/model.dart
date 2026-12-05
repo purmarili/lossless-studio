@@ -564,3 +564,66 @@ String formatBytes(int bytes) {
   }
   return '';
 }
+
+// Info ------------------------------------------------------------------------------------------
+
+String _codecName(String? mime) => switch (mime) {
+      null || '' => '',
+      'video/avc' => 'H.264',
+      'video/hevc' => 'H.265 (HEVC)',
+      'video/dolby-vision' => 'Dolby Vision',
+      'video/prores' => 'ProRes',
+      'video/av01' => 'AV1',
+      'video/x-vnd.on2.vp9' => 'VP9',
+      'audio/mp4a-latm' => 'AAC',
+      'audio/mpeg' => 'MP3',
+      'audio/opus' => 'Opus',
+      'audio/flac' => 'FLAC',
+      'audio/raw' || 'audio/lpcm' => 'PCM (uncompressed)',
+      _ => mime.split('/').last.toUpperCase(),
+    };
+
+String _rate(int bitsPerSecond) => bitsPerSecond >= 1000000
+    ? '${(bitsPerSecond / 1e6).toStringAsFixed(bitsPerSecond < 10000000 ? 1 : 0)} Mbit/s'
+    : '${(bitsPerSecond / 1000).round()} kbit/s';
+
+/// What the Info sheet shows about a file: (label, value) rows. [details] is what the engine
+/// reports now (see Engine.details; may be empty when the file cannot be read any more).
+/// [usedMs] is the part of the file that is used and [timelineMs] how long that lasts in the
+/// video. Rows that are not known are left out.
+List<(String, String)> infoRows(MediaInfo m, Map<String, dynamic> details, {int? usedMs, int? timelineMs, double speed = 1}) {
+  int n(String k) => _i(details[k]);
+  final rows = <(String, String)>[('Name', m.name)];
+  final gif = m.name.toLowerCase().endsWith('.gif') && !m.isImage;
+  rows.add(('Type', m.isImage ? 'Photo' : (m.kind == 'audio' ? 'Sound' : (gif ? 'Video (made from a GIF)' : 'Video'))));
+  if (m.kind != 'audio' && m.width > 0 && m.height > 0) rows.add(('Resolution', '${m.width} × ${m.height}'));
+  if (!m.isImage && m.durationMs > 0) rows.add(('Length', formatTime(m.durationMs, tenths: true)));
+  if (timelineMs != null) {
+    final part = !m.isImage && usedMs != null && (usedMs - m.durationMs).abs() > 50 ? ' (${formatTime(usedMs, tenths: true)} of the file)' : '';
+    final fast = (speed - 1).abs() > 1e-6 ? ' at ${speed.toStringAsFixed(speed < 10 ? 2 : 0).replaceFirst(RegExp(r'\.?0+$'), '')}×' : '';
+    rows.add(('In this video', '${formatTime(timelineMs, tenths: true)}$part$fast'));
+  }
+  if (m.kind == 'video') {
+    rows.add(('Frame rate', '${m.fps.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')} fps'));
+    final codec = _codecName(m.videoMime);
+    if (codec.isNotEmpty) rows.add(('Video format', m.hdr ? '$codec, HDR' : codec));
+    if (m.rotation != 0) rows.add(('Recorded rotated', '${m.rotation}°'));
+  }
+  if (!m.isImage) {
+    final codec = _codecName((details['audioMime'] as String?) ?? m.audioMime);
+    if (m.hasAudio || m.kind == 'audio') {
+      final hz = n('sampleRate'), ch = n('channels');
+      rows.add(('Sound', [
+        if (codec.isNotEmpty) codec,
+        if (hz > 0) '${(hz / 1000).toStringAsFixed(hz % 1000 == 0 ? 0 : 1)} kHz',
+        if (ch > 0) (ch == 1 ? 'mono' : (ch == 2 ? 'stereo' : '$ch channels')),
+      ].join(', ')));
+    } else {
+      rows.add(('Sound', 'None'));
+    }
+    final rate = n('bitrate') > 0 ? n('bitrate') : m.bitrate;
+    if (rate > 0) rows.add(('Bit rate', _rate(rate)));
+  }
+  if (n('size') > 0) rows.add((m.isImage ? 'Size in the app' : 'File size', formatBytes(n('size'))));
+  return [for (final r in rows) if (r.$2.isNotEmpty) r];
+}

@@ -87,4 +87,34 @@ void main() {
     expect(formatBytes(23400000000), '23 GB');
     expect(formatBytes(2500000000000), '2500 GB');
   });
+
+  test('the Info sheet lists what is known about a file and leaves out the rest', () {
+    final m = MediaInfo(
+        uri: 'file:///c', name: 'holiday.mp4', kind: 'video', durationMs: 65400, width: 3840, height: 2160,
+        hasAudio: true, hdr: true, videoMime: 'video/hevc', audioMime: 'audio/mp4a-latm', fps: 59.94, bitrate: 45000000);
+    final rows = Map.fromEntries([
+      for (final (k, v) in infoRows(m, {'size': 367000000, 'sampleRate': 48000, 'channels': 2},
+          usedMs: 20000, timelineMs: 10000, speed: 2))
+        MapEntry(k, v)
+    ]);
+    expect(rows['Name'], 'holiday.mp4');
+    expect(rows['Type'], 'Video');
+    expect(rows['Resolution'], '3840 × 2160');
+    expect(rows['Length'], formatTime(65400, tenths: true));
+    expect(rows['In this video'], '${formatTime(10000, tenths: true)} (${formatTime(20000, tenths: true)} of the file) at 2×');
+    expect(rows['Frame rate'], '59.94 fps');
+    expect(rows['Video format'], 'H.265 (HEVC), HDR');
+    expect(rows['Sound'], 'AAC, 48 kHz, stereo');
+    expect(rows['Bit rate'], '45 Mbit/s');
+    expect(rows['File size'], '367 MB');
+    expect(rows.containsKey('Recorded rotated'), false);
+
+    // A photo, and nothing from the engine (the file is gone): only what the project knows.
+    final photo = MediaInfo(uri: 'file:///p', name: 'p.jpg', kind: 'image', width: 4000, height: 3000);
+    expect(infoRows(photo, const {}), [('Name', 'p.jpg'), ('Type', 'Photo'), ('Resolution', '4000 × 3000')]);
+    final silent = MediaInfo(uri: 'file:///g', name: 'cat.gif', kind: 'video', durationMs: 1200, width: 384, height: 256);
+    final g = infoRows(silent, const {});
+    expect(g.contains(('Type', 'Video (made from a GIF)')), true);
+    expect(g.contains(('Sound', 'None')), true);
+  });
 }

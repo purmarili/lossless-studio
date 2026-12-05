@@ -607,3 +607,83 @@ def fmt_resolution(v: VideoStream) -> str:
     w, h = v.display_size
     tag = {2160: " 4K", 4320: " 8K", 1440: " QHD", 1080: " FHD", 720: " HD"}.get(min(w, h), "")
     return f"{w}×{h}{tag}"
+
+
+# --------------------------------------------------------------------------- #
+# Properties of a file, for the Info dialog
+# --------------------------------------------------------------------------- #
+PROJECTION_NAMES = {"equirect": "360° (stitched)", "dfisheye": "360° (raw, two lenses in one picture)",
+                    "dfisheye2": "360° (raw, one stream per lens)"}
+
+
+def fmt_bitrate(bits_per_second: float) -> str:
+    if bits_per_second >= 1_000_000:
+        return f"{bits_per_second / 1_000_000:.1f} Mbit/s"
+    return f"{bits_per_second / 1000:.0f} kbit/s"
+
+
+def _bit_depth(pix_fmt: str) -> int:
+    m = re.search(r"p(\d\d)(le|be)?$", pix_fmt or "")
+    return int(m.group(1)) if m else 8
+
+
+def clip_info(clip: Clip) -> list[tuple[str, str]]:
+    """What is known about a file, as (label, value) rows. Unknown things are left out."""
+    rows: list[tuple[str, str]] = []
+    shown = clip.source or clip.path          # a GIF is shown as the GIF the user picked
+    rows.append(("File", shown.name))
+    rows.append(("Folder", str(shown.parent)))
+    try:
+        size = shown.stat().st_size
+    except OSError:
+        size = 0 if clip.source else clip.size
+    if size:
+        rows.append(("Size", fmt_size(size)))
+    v, a = clip.v, clip.a
+    if clip.source is not None:
+        kind = "Animated GIF (used as a video)"
+    elif clip.is_image:
+        kind = "Photo"
+    elif v is not None:
+        kind = "Video" if a is not None else "Video without sound"
+    elif a is not None:
+        kind = "Audio"
+    else:
+        kind = ""
+    if kind:
+        rows.append(("Kind", kind))
+    if clip.error:
+        rows.append(("Problem", clip.error))
+    if v is not None:
+        rows.append(("Resolution", fmt_resolution(v)))
+    if clip.duration > 0 and not clip.is_image:
+        rows.append(("Length", f"{fmt_duration(clip.duration)} ({clip.duration:.2f} s)"))
+    if v is not None and not clip.is_image:
+        if v.fps:
+            rows.append(("Frame rate", fmt_fps(round(v.fps, 3))))
+        codec = codec_label(v.codec)
+        extra = [x for x in (v.profile, f"{_bit_depth(v.pix_fmt)}-bit") if x]
+        rows.append(("Video", f"{codec} ({', '.join(extra)})" if extra else codec))
+        if v.color_transfer in ("smpte2084", "arib-std-b67"):
+            rows.append(("HDR", "HDR10 (PQ)" if v.color_transfer == "smpte2084" else "HLG"))
+        if v.rotation:
+            rows.append(("Rotation", f"{v.rotation}° (stored sideways, shown upright)"))
+    if a is not None:
+        ch = {1: "mono", 2: "stereo"}.get(a.channels, f"{a.channels} channels")
+        parts = [codec_label(a.codec)]
+        if a.sample_rate:
+            parts.append(f"{a.sample_rate / 1000:g} kHz")
+        parts.append(ch)
+        rows.append(("Sound", ", ".join(parts)))
+    if clip.duration > 0 and clip.size and not clip.is_image and clip.source is None:
+        rows.append(("Bit rate", fmt_bitrate(clip.size * 8 / clip.duration)))
+    if clip.projection:
+        rows.append(("360°", PROJECTION_NAMES.get(clip.projection, clip.projection)))
+    if clip.lens_pair is not None:
+        rows.append(("Second lens", clip.lens_pair.name))
+    if clip.recorded is not None:
+        when = clip.recorded.strftime("%Y-%m-%d %H:%M:%S")
+        rows.append(("Recorded", f"{when} (from the {clip.date_source})" if clip.date_source else when))
+    if clip.source is not None:
+        rows.append(("Video copy", str(clip.path)))
+    return rows

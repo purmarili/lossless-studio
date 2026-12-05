@@ -185,6 +185,20 @@ shot("10c_fullscreen", win.fs_window)
 pv.fullscreen_requested.emit()
 assert win.fs_window is None and pv.window() is win and not pv.scrub.isVisible()
 
+# info: the properties of the selected clip's file, with its use on the timeline
+mw.InfoDialog.exec = lambda self: (self.show(), shot("10d_info", self), self.close())[-1]
+fast = next(x for x in win.project.segments if x.edit.speed == 2.0)
+win._select("segment", fast.id)
+win.show_info()
+info = dict(win.info_dialog.rows)
+print("info:", {k: v for k, v in info.items() if k != "Folder"})
+assert info["File"] == fast.clip.name and info["Kind"] == "Video"
+assert "×" in info["Resolution"] and "fps" in info["Frame rate"] and "Size" in info and "Bit rate" in info
+assert "On the timeline" in info and info["Speed"].startswith("2×")
+assert "Resolution:" in win.info_dialog.text()
+win.timeline.request_info.emit("segment", win.project.segments[1].id)
+assert dict(win.info_dialog.rows)["File"] == win.project.segments[1].clip.name
+
 # trim the start of clip 1 with I at 0.5 s, freeze frame at 1.5 s
 win._seek(0.5)
 win.set_in_here()

@@ -103,7 +103,13 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
 
     case "probe":
       let uri = str("uri")
-      background(result) { try Media.probe(uri: uri, name: Media.url(uri).lastPathComponent) }
+      background(result) {
+        let file = Media.url(uri)
+        var info = try Media.probe(uri: uri, name: file.lastPathComponent)
+        // The size of the file, for the Info sheet.
+        info["size"] = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        return info
+      }
 
     case "thumbnails":
       let uri = str("uri")

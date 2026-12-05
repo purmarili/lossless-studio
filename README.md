@@ -108,6 +108,7 @@ The window has four parts:
 | ← / → | Step one frame |
 | Home / End | Jump to start / end |
 | F11 | Full-screen preview (Esc to leave) |
+| Alt+Enter | Info about the selected clip's file: size, resolution, length, frame rate, codecs, bit rate, recording date (also in the right-click menus) |
 | Ctrl+Z / Ctrl+Y | Undo / redo (covers every edit) |
 | Ctrl+S | Save the project |
 
