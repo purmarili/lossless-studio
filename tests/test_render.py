@@ -409,16 +409,23 @@ class RenderTests(unittest.TestCase):
 
     def test_pixelate(self):
         from lossless_studio import projectio
-        from lossless_studio.project import pixel_block
-        # the size is relative to the picture: the same look at every export size
-        self.assertEqual([pixel_block(n, 1920, 1080) for n in (0, 1, 2, 8, 64, 500)], [0, 0, 2, 8, 64, 64])
-        self.assertEqual(pixel_block(8, 3840, 2160), 16)
-        self.assertEqual(pixel_block(8, 1080, 1920), 8)
-        self.assertEqual(pixel_block(4, 640, 360), 2)
+        from lossless_studio.project import pixel_grid
+        # the number is how many pixels the whole picture is made of, as square as they can be
+        wide = {0: (0, 0), 1: (1, 1), 2: (2, 1), 4: (2, 2), 6: (3, 2), 7: (7, 1), 8: (4, 2), 16: (4, 4), 32: (8, 4),
+                144: (16, 9), 1000: (40, 25), 65536: (256, 256), 10 ** 9: (256, 256)}
+        for n, grid in wide.items():
+            self.assertEqual(pixel_grid(n, 1920, 1080), grid, n)
+        self.assertEqual(pixel_grid(8, 1080, 1920), (2, 4))       # a tall picture: more rows
+        self.assertEqual(pixel_grid(2, 1080, 1920), (1, 2))
+        self.assertEqual(pixel_grid(9, 1080, 1080), (3, 3))
+        self.assertEqual(pixel_grid(7, 4, 4), (3, 2))             # 7 x 1 does not fit: the nearest below
+        self.assertEqual(render.pixel_filters(4, 2, 1920, 1080)[0], "format=yuv444p")
+        self.assertEqual(render.pixel_filters(4, 2, 1920, 1080)[-2:], ["scale=4:2:flags=area", "scale=1920:1080:flags=neighbor"])
+        self.assertEqual(render.pixel_filters(1, 1, 640, 360, ten_bit=True)[0], "format=yuv444p10le")
         clip = self.clips["h264"]                      # 640x360
         seg = Segment(clip)
         self.assertFalse(seg.edit.has_visual)
-        seg.edit.pixelate = 32                         # squares of 11 pixels here
+        seg.edit.pixels = 144                          # 16 x 9 pixels
         self.assertTrue(seg.edit.has_effects and seg.edit.has_visual and seg.edited)
         plain = Segment(clip)
         project = Project([seg, plain])
@@ -428,7 +435,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual((m.v.width, m.v.height), (640, 360))
         self.assertAlmostEqual(m.duration, 16, delta=0.2)
         out = self.out / "pixelate.mp4"
-        cols, rows = 59, 33                            # ceil(640 / 11), ceil(360 / 11)
+        cols, rows = 16, 9
 
         def squares_error(t):
             """How much the picture at *t* differs from itself made of squares (0 = it is)."""
@@ -439,7 +446,7 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(len(raw), 640 * 360)
                 return raw
             a = gray("")
-            b = gray(f"scale={cols}:{rows}:flags=area,scale=640:360:flags=neighbor,")
+            b = gray(f"format=yuv444p,scale={cols}:{rows}:flags=area,scale=640:360:flags=neighbor,")
             return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
 
         blocky, normal = squares_error(2.0), squares_error(10.0)
@@ -452,7 +459,24 @@ class RenderTests(unittest.TestCase):
             path = Path(td) / "p.lsproj"
             projectio.save(project, path)
             again, _, _ = projectio.load(path, image_clip)
-            self.assertEqual([s.edit.pixelate for s in again.segments], [32, 0])
+            self.assertEqual([s.edit.pixels for s in again.segments], [144, 0])
+            # a project from 1.8.0 still has the old block size: it is left out, not converted
+            import json
+            data = json.loads(path.read_text(encoding="utf-8"))
+            text = json.dumps(data).replace('"pixels": 144', '"pixelate": 32')
+            self.assertIn('"pixelate": 32', text)
+            path.write_text(text, encoding="utf-8")
+            old, _, _ = projectio.load(path, image_clip)
+            self.assertEqual([s.edit.pixels for s in old.segments], [0, 0])
+        # one pixel is one colour: the whole frame is flat
+        one = Segment(clip)
+        one.edit.pixels = 1
+        self.render(Project([one]), "pixel1.mp4")
+        raw = subprocess.run([ff.ffmpeg_path(), "-v", "error", "-ss", "2", "-i", str(self.out / "pixel1.mp4"),
+                              "-frames:v", "1", "-vf", "format=gray", "-f", "rawvideo", "-"],
+                             capture_output=True, check=True).stdout
+        self.assertEqual(len(raw), 640 * 360)
+        self.assertLessEqual(max(raw) - min(raw), 4, "a single colour")
 
     def test_styles(self):
         from lossless_studio import projectio
@@ -586,7 +610,7 @@ class RenderTests(unittest.TestCase):
         t2 = render.make_target(both)
         self.assertFalse(render.encodes_picture(both, t2))
         self.assertEqual(render.source_bitrate(both, t2), 0.0)
-        both.segments[0].edit.pixelate = 8
+        both.segments[0].edit.pixels = 8
         self.assertTrue(render.encodes_picture(both, t2))
         self.assertAlmostEqual(render.source_bitrate(both, t2), clip.size * 8 / clip.duration, delta=1)
         self.assertEqual(render.export_fps(both, t2), 30.0)

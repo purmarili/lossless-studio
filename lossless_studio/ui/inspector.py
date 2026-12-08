@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBo
                                QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from ..media import fmt_duration
-from ..project import (BACKGROUNDS, CANVASES, FX, FX_WITH_AMOUNT, LOOKS, MAX_SPEED, MIN_SPEED, PIXELATE_MAX, PIXELATE_MIN, PIXELATE_SIZES, PRESETS, SPEEDS, TIMELAPSE_SPEED, TEXT_ANIMS_IN, TEXT_ANIMS_OUT,
+from ..project import (BACKGROUNDS, CANVASES, FX, FX_WITH_AMOUNT, LOOKS, MAX_SPEED, MIN_SPEED, PIXEL_COUNTS, PIXELS_MAX, pixel_grid, PRESETS, SPEEDS, TIMELAPSE_SPEED, TEXT_ANIMS_IN, TEXT_ANIMS_OUT,
                        TEXT_POSITIONS, TEXT_STYLES, TRANSITIONS, AudioItem, OverlayItem, Project, Segment,
                        TextItem, Transform)
 from .preview import fmt_time
@@ -263,27 +263,32 @@ class SegmentPage(_Base):
         row.addWidget(self.fx_all)
         lay.addLayout(row)
         lay.addWidget(_label("Pixelate", "sectionTitle"))
-        row = QHBoxLayout()
-        row.setSpacing(5)
         self.pixel_group = QButtonGroup(self)
-        for n in (0, *PIXELATE_SIZES):
-            b = _chip(str(n) if n else "Off")
-            b.setProperty("pixels", n)
-            b.setToolTip("No pixelation" if not n else f"Squares of {n} pixels (on a 1080p picture)")
-            self.pixel_group.addButton(b)
-            b.clicked.connect(lambda _=False, n=n: (self._set("pixelate", n), self._show_pixelate()))
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
+        chips = (0, *PIXEL_COUNTS)
+        for part in (chips[:6], chips[6:]):
+            row = QHBoxLayout()
+            row.setSpacing(5)
+            for n in part:
+                b = _chip(str(n) if n else "Off")
+                b.setProperty("pixels", n)
+                b.setToolTip("No pixelation" if not n else
+                             ("The whole picture in one colour" if n == 1 else f"The picture is made of {n} pixels"))
+                self.pixel_group.addButton(b)
+                b.clicked.connect(lambda _=False, n=n: (self._set("pixels", n), self._show_pixelate()))
+                row.addWidget(b)
+            row.addStretch(1)
+            lay.addLayout(row)
         row = QHBoxLayout()
-        row.addWidget(_label("Any size"))
+        row.addWidget(_label("Any number"))
         self.pixel_spin = QSpinBox()
-        self.pixel_spin.setRange(0, PIXELATE_MAX)
+        self.pixel_spin.setRange(0, PIXELS_MAX)
         self.pixel_spin.setSpecialValueText("Off")
-        self.pixel_spin.setSuffix(" px")
         self.pixel_spin.setKeyboardTracking(False)
+        self.pixel_spin.setToolTip("How many pixels the whole picture is made of (1 to 65536)")
         self.pixel_spin.valueChanged.connect(self._pixel_typed)
         row.addWidget(self.pixel_spin)
+        self.pixel_info = _label("", "hint")
+        row.addWidget(self.pixel_info)
         row.addStretch(1)
         self.pixel_all = QPushButton("Apply to all clips")
         self.pixel_all.setObjectName("ghost")
@@ -295,9 +300,9 @@ class SegmentPage(_Base):
         self.stab.toggled.connect(lambda c: self._set("stabilize", c))
         lay.addWidget(self.stab)
         lay.addWidget(_label("Fades go from / to black and include the sound. Stabilizing analyses the "
-                             "clip first (slow for 4K), zooms in slightly, and works in 8-bit. Pixelate turns "
-                             "the picture into squares; the size is relative to the picture, so it looks the "
-                             "same at every export size. A style changes the whole look of the clip; "
+                             "clip first (slow for 4K), zooms in slightly, and works in 8-bit. Pixelate builds "
+                             "the picture from as many pixels as you choose: 1 is a single colour, 4 is 2 × 2, "
+                             "8 is 4 × 2 on a wide picture. A style changes the whole look of the clip; "
                              "pause to see it exactly.", "hint"))
         lay.addStretch(1)
         return w
@@ -367,7 +372,7 @@ class SegmentPage(_Base):
     def _pixel_typed(self, v):
         if self.loading or self.seg is None:
             return
-        self._set("pixelate", 0 if v < PIXELATE_MIN else int(v))
+        self._set("pixels", max(0, int(v)))
         self._show_pixelate()
 
     def _show_fx(self):
@@ -381,14 +386,27 @@ class SegmentPage(_Base):
         self.loading = was
 
     def _show_pixelate(self):
-        """Chips and the typed value follow the clip's pixelate size."""
+        """Chips, the typed number and the grid follow the clip's pixelate setting."""
         was, self.loading = self.loading, True
-        n = self.seg.edit.pixelate if self.seg.edit.pixelate >= PIXELATE_MIN else 0
+        n = max(0, self.seg.edit.pixels)
         self.pixel_group.setExclusive(False)
         for b in self.pixel_group.buttons():
             b.setChecked(b.property("pixels") == n)
         self.pixel_group.setExclusive(True)
         self.pixel_spin.setValue(n)
+        text = ""
+        if n and self.project is not None:
+            try:
+                from .. import render
+                t = render.make_target(self.project)
+                cols, rows = pixel_grid(n, t.width, t.height)
+                if t.rotation in (90, 270):          # stored lying down, shown upright
+                    cols, rows = rows, cols
+            except Exception:
+                cols = rows = 0
+            if cols:
+                text = f"{cols * rows} pixel{'s' if cols * rows != 1 else ''}: {cols} × {rows}"
+        self.pixel_info.setText(text)
         self.loading = was
 
     def _speed_typed(self, v):

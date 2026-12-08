@@ -408,7 +408,7 @@ class EditorScreenState extends State<EditorScreen> {
       ..blur = s.blur
       ..sharpen = s.sharpen
       ..vignette = s.vignette
-      ..pixelate = s.pixelate
+      ..pixels = s.pixels
       ..fx = s.fx
       ..fxAmount = s.fxAmount;
     var at = i + 1;

@@ -79,19 +79,39 @@ void main() {
     expect(exportSpaceNeeded(1000), 2100);
   });
 
-  test('pixelate keeps its look at every export size and forces a re-encode', () {
-    expect(pixelBlock(0, 1920, 1080), 0);
-    expect(pixelBlock(8, 1920, 1080), 8);
-    expect(pixelBlock(8, 3840, 2160), 16);
-    expect(pixelBlock(8, 1080, 1920), 8); // the short side counts
-    expect(pixelBlock(4, 320, 180), 2); // never finer than 2 pixels
-    final s = Segment(_clip('a', 4000))..pixelate = 12;
+  test('pixelate: the number is how many pixels the picture is made of', () {
+    expect(pixelGrid(1, 1920, 1080), (1, 1));
+    expect(pixelGrid(2, 1920, 1080), (2, 1));
+    expect(pixelGrid(4, 1920, 1080), (2, 2));
+    expect(pixelGrid(6, 1920, 1080), (3, 2));
+    expect(pixelGrid(8, 1920, 1080), (4, 2));
+    expect(pixelGrid(8, 1080, 1920), (2, 4)); // a tall video is split the other way
+    expect(pixelGrid(16, 1920, 1080), (4, 4));
+    expect(pixelGrid(32, 1920, 1080), (8, 4));
+    expect(pixelGrid(144, 1920, 1080), (16, 9)); // square pixels where the number allows
+    expect(pixelGrid(7, 1920, 1080), (7, 1)); // a number that cannot be split: strips
+    expect(pixelGrid(4, 1080, 1080), (2, 2));
+    // The same values as the desktop app's tests (pixel_grid in project.py).
+    expect(pixelGrid(1000, 1920, 1080), (40, 25));
+    expect(pixelGrid(65536, 1920, 1080), (256, 256));
+    expect(pixelGrid(2, 1080, 1920), (1, 2));
+    expect(pixelGrid(9, 1080, 1080), (3, 3));
+    expect(pixelGrid(7, 4, 4), (3, 2)); // does not fit: the nearest number below that does
+    final (c, r) = pixelGrid(maxPixels * 4, 320, 180);
+    expect(c <= 320 && r <= 180 && c * r <= maxPixels, isTrue);
+
+    final s = Segment(_clip('a', 4000))..pixels = 8;
     expect(s.hasEffects, isTrue);
-    final back = Segment.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map);
-    expect(back.pixelate, 12);
-    expect(Segment.fromJson({...s.toJson(), 'pixelate': 9999}).pixelate, maxPixelate);
+    expect(Segment.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map).pixels, 8);
+    expect(Segment.fromJson({...s.toJson(), 'pixels': 99999999}).pixels, maxPixels);
+    // The block size of the first test builds is not carried over.
+    expect(Segment.fromJson({...s.toJson()..remove('pixels'), 'pixelate': 12}).pixels, 0);
+    Map seg(int w, int h) => ((jsonDecode(buildSpec(_project([s]), w, h, bitrate: 5000000)) as Map)['segments'] as List).first as Map;
+    expect((seg(1920, 1080)['pixCols'], seg(1920, 1080)['pixRows']), (4, 2));
+    expect((seg(1080, 1920)['pixCols'], seg(1080, 1920)['pixRows']), (2, 4));
+    final plain = ((jsonDecode(buildSpec(_project([Segment(_clip('b', 4000))]), 1920, 1080)) as Map)['segments'] as List).first as Map;
+    expect((plain['pixCols'], plain['pixRows']), (0, 0));
     final spec = jsonDecode(buildSpec(_project([s]), 1920, 1080, bitrate: 5000000)) as Map;
-    expect((spec['segments'] as List).first['pixelate'], 12);
     expect(spec['bitrate'], 5000000);
     expect((jsonDecode(buildSpec(_project([s]), 1920, 1080)) as Map)['bitrate'], 0);
   });

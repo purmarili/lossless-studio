@@ -1470,15 +1470,15 @@ class MainWindow(QMainWindow):
                                      f"{len(self.project.segments)} clips")
 
     def pixelate_to_all(self):
-        """Every clip and photo gets the selected clip's pixelate size (one undo step)."""
+        """Every clip and photo gets the selected clip's number of pixels (one undo step)."""
         seg = self._find("segment", self.sel[1]) if self.sel[0] == "segment" else None
         if seg is None:
             return
         for s in self.project.segments:
-            s.edit.pixelate = seg.edit.pixelate
+            s.edit.pixels = seg.edit.pixels
         self._edited("pixelate.all")
         n = len(self.project.segments)
-        self.preview.message.setText(f"Pixelate {'off' if not seg.edit.pixelate else seg.edit.pixelate} "
+        self.preview.message.setText(f"Pixelate {'off' if not seg.edit.pixels else seg.edit.pixels} "
                                      f"on all {n} clips")
 
     def text_style_to_all(self):

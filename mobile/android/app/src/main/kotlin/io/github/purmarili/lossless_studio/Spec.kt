@@ -43,7 +43,8 @@ data class SegSpec(
     val rotate: Int, val flip: Boolean, val fill: Boolean, val blurBackground: Boolean,
     val blur: Float, val sharpen: Float, val vignette: Float, val denoise: Float = 0f, val stab: StabData? = null,
     val view360: View360? = null,
-    val pixelate: Float = 0f,   // block size in pixels of a 1080p picture, 0 = off (see pixelBlock)
+    val pixCols: Int = 0,       // pixelate: the picture as a grid of this many columns and rows
+    val pixRows: Int = 0,       // (worked out in lib/spec.dart), 0 = off
     val fx: String = "none",    // style, see FxEffect
     val fxAmount: Float = 0.5f,
 ) {
@@ -52,11 +53,10 @@ data class SegSpec(
     val lengthMs: Long get() = if (image) outMs - inMs else Math.round((outMs - inMs) / speed.toDouble())   // rounded like lib/model.dart
     val endMs: Long get() = startMs + lengthMs
     val hasLook: Boolean get() = brightness != 0f || contrast != 0f || saturation != 0f || warmth != 0f
-    val hasEffects: Boolean get() = flip || blur > 0f || sharpen > 0f || vignette > 0f || pixelate > 0f || fx != "none" || blurBackground || stab != null || view360 != null
+    val pixelated: Boolean get() = pixCols > 0 && pixRows > 0
+    val hasEffects: Boolean get() = flip || blur > 0f || sharpen > 0f || vignette > 0f || pixelated || fx != "none" || blurBackground || stab != null || view360 != null
 }
 
-/** The real block size in pixels of a pixelated [w] x [h] picture (as pixelBlock in lib/model.dart). */
-fun pixelBlock(pixelate: Float, w: Int, h: Int): Float = if (pixelate <= 0f) 0f else maxOf(2f, pixelate * minOf(w, h) / 1080f)
 
 /** A 360° clip shown as a normal picture (see View360Effect). Angles in degrees. */
 class View360(val mode: String, val yaw: Float, val pitch: Float, val roll: Float, val fov: Float) {
@@ -140,7 +140,7 @@ data class ProjectSpec(
                     s.f("brightness"), s.f("contrast"), s.f("saturation"), s.f("warmth"),
                     s.optInt("rotate"), s.optBoolean("flip"), s.optBoolean("fill"), s.optString("bg") == "blur",
                     s.f("blur"), s.f("sharpen"), s.f("vignette"), s.f("denoise"), StabData.parse(s.optJSONObject("stab")),
-                    View360.parse(s.optJSONObject("view360")), s.f("pixelate"),
+                    View360.parse(s.optJSONObject("view360")), s.optInt("pixCols"), s.optInt("pixRows"),
                     s.optString("fx", "none"), s.f("fxAmount", 0.5),
                 )
             }

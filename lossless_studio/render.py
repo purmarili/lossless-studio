@@ -37,7 +37,7 @@ from .merger import (COMMON_TIMESCALE, COPY_WEIGHT, ENCODE_WEIGHT, MUXERS, Cance
                      MergeResult, ProgressFn, _concat_list, _embed_args, _finish, _inverse_rotation, _known,
                      _parts_dir, _remove_quietly, _Stages, _temp_output, audio_container,
                      needs_header_embedding, rewrap_audio_args, rewrap_video_args, stream_timebase)
-from .project import CANVASES, FX, PRESETS, QUALITIES, Project, Segment, pixel_block
+from .project import CANVASES, FX, PRESETS, QUALITIES, Project, Segment, pixel_grid
 
 HDR_TRANSFERS = {"arib-std-b67", "smpte2084"}
 UNDECODABLE_AUDIO = {"apple_apac"}   # FFmpeg can copy Apple spatial audio but not decode it
@@ -564,6 +564,23 @@ def _fade_layer(g: _Graph, base: str, ctx: _Ctx, o: ChainOpts, rate: str) -> str
     return base
 
 
+def pixel_filters(cols: int, rows: int, W: int, H: int, ten_bit: bool = False) -> list[str]:
+    """The picture as cols x rows pixels, at its old size of W x H.
+
+    Colour is taken to full resolution first (a 1 x 1 picture has no room for half-size colour
+    planes). Every pixel is the average of what it covers; a very large reduction is done in
+    steps of at most 8x, which keeps it a true average. Then exactly the old size again."""
+    f = [f"format={'yuv444p10le' if ten_bit else 'yuv444p'}"]
+    w, h = W, H
+    while w > cols * 8 or h > rows * 8:
+        w, h = max(cols, math.ceil(w / 8)), max(rows, math.ceil(h / 8))
+        if (w, h) != (cols, rows):
+            f.append(f"scale={w}:{h}:flags=area")
+    f.append(f"scale={cols}:{rows}:flags=area")
+    f.append(f"scale={W}:{H}:flags=neighbor")
+    return f
+
+
 def style_filters(fx: str, amount: float, W: int, H: int) -> list[str]:
     """FFmpeg filters of a style for a picture of W x H (all but "mirror", which needs two
     branches and is built in seg_chain)."""
@@ -695,11 +712,9 @@ def seg_chain(g: _Graph, seg: Segment, ctx: _Ctx, a_src: float, b_src: float, o:
         f += style_filters(e.fx, e.fx_amount, W, H)
     if e.blur > 1e-3:
         f.append(f"gblur=sigma={e.blur * 18 * W / 1920:.2f}")
-    block = pixel_block(e.pixelate, W, H)
-    if block:
-        # every square gets the average of what it covers, then exactly the old size again
-        f.append(f"scale={max(1, math.ceil(W / block))}:{max(1, math.ceil(H / block))}:flags=area")
-        f.append(f"scale={W}:{H}:flags=neighbor")
+    cols, rows = pixel_grid(e.pixels, W, H)
+    if cols:
+        f += pixel_filters(cols, rows, W, H, ten_bit="10" in t.pix_fmt)
     src = f"[{fit_label}]" if fit_label else f"[{k}:v]"
     out = g.add(src, f + [f"format={t.pix_fmt}"] if not o.preview else f)
     if e.vignette > 1e-3:

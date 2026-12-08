@@ -93,7 +93,7 @@ object Compositions {
         video += FrameEffect(w, h, s.fill, s.blurBackground, s.sharpen.coerceIn(0f, 1f), s.vignette.coerceIn(0f, 1f))
         FxEffect.kind(s.fx)?.let { video += FxEffect(it, s.fxAmount.coerceIn(0f, 1f)) }
         if (s.blur > 0f) video += GaussianBlur(1f + 24f * s.blur.coerceIn(0f, 1f))
-        if (s.pixelate > 0f) video += PixelateEffect(pixelBlock(s.pixelate, w, h))   // last: blocks stay sharp
+        if (s.pixelated) video += PixelateEffect(s.pixCols, s.pixRows)   // last: the pixels stay sharp
         val audio = mutableListOf<AudioProcessor>()
         if (s.denoise > 0f) audio += DenoiseProcessor(s.denoise.coerceIn(0f, 1f))
         audio += GainProcessor(s.startMs, if (s.image) 1f else s.speed, s.gain)

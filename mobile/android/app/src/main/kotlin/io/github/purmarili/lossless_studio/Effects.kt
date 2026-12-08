@@ -275,11 +275,11 @@ void main() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pixelate: the picture in square blocks of [block] pixels. Each block shows the average of four
-// points inside it, which keeps the blocks steady from frame to frame.
+// Pixelate: the picture as a grid of [cols] x [rows] big pixels. Each one shows the average of
+// 64 points spread over its area (an 8 x 8 grid), so a single pixel is the colour of the frame.
 // ---------------------------------------------------------------------------------------------
 
-class PixelateEffect(val block: Float) : GlEffect {
+class PixelateEffect(val cols: Int, val rows: Int) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = PixelateProgram(this, useHdr)
 }
 
@@ -291,8 +291,6 @@ private class PixelateProgram(private val e: PixelateEffect, useHdr: Boolean) :
     } catch (ex: GlUtil.GlException) {
         throw VideoFrameProcessingException(ex)
     }
-    private var w = 1f
-    private var h = 1f
 
     init {
         program.setBufferAttribute(
@@ -300,19 +298,14 @@ private class PixelateProgram(private val e: PixelateEffect, useHdr: Boolean) :
         )
     }
 
-    override fun configure(inputWidth: Int, inputHeight: Int): Size {
-        w = inputWidth.toFloat()
-        h = inputHeight.toFloat()
-        return Size(inputWidth, inputHeight)
-    }
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             program.use()
             program.setSamplerTexIdUniform("uTex", inputTexId, 0)
-            program.setFloatUniform("uW", w)
-            program.setFloatUniform("uH", h)
-            program.setFloatUniform("uBlock", maxOf(1f, e.block))
+            program.setFloatUniform("uCols", maxOf(1, e.cols).toFloat())
+            program.setFloatUniform("uRows", maxOf(1, e.rows).toFloat())
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         } catch (ex: GlUtil.GlException) {
@@ -329,26 +322,20 @@ private class PixelateProgram(private val e: PixelateEffect, useHdr: Boolean) :
         const val FRAGMENT = """
 precision highp float;
 uniform sampler2D uTex;
-uniform float uW;
-uniform float uH;
-uniform float uBlock;
+uniform float uCols;
+uniform float uRows;
 varying vec2 vTexCoord;
 
 void main() {
-  vec2 size = vec2(uW, uH);
-  // Blocks are counted from the top left corner, like the other apps do.
-  vec2 p = vec2(vTexCoord.x, 1.0 - vTexCoord.y) * size;
-  vec2 c = (floor(p / uBlock) + 0.5) * uBlock;
-  float q = uBlock * 0.25;
+  vec2 grid = vec2(uCols, uRows);
+  vec2 cell = min(floor(vTexCoord * grid), grid - 1.0);
   vec3 col = vec3(0.0);
-  for (int i = 0; i < 2; i++) {
-    for (int j = 0; j < 2; j++) {
-      vec2 s = c + vec2(i == 0 ? -q : q, j == 0 ? -q : q);
-      s = clamp(s, vec2(0.5), size - 0.5) / size;
-      col += texture2D(uTex, vec2(s.x, 1.0 - s.y)).rgb;
+  for (int i = 0; i < 8; i++) {
+    for (int j = 0; j < 8; j++) {
+      col += texture2D(uTex, (cell + (vec2(float(i), float(j)) + 0.5) / 8.0) / grid).rgb;
     }
   }
-  gl_FragColor = vec4(col * 0.25, 1.0);
+  gl_FragColor = vec4(col / 64.0, 1.0);
 }
 """
     }

@@ -66,7 +66,7 @@ String buildSpec(Project p, int w, int h,
       'start': start, 'layer': layer, 'speed': s.speed, 'volume': vol, 'muted': s.muted, 'gain': gain,
       'brightness': s.brightness, 'contrast': s.contrast, 'saturation': s.saturation, 'warmth': s.warmth,
       'rotate': s.rotate, 'flip': s.flip, 'fill': s.fill, 'bg': (!s.fill && p.background == 'blur') ? 'blur' : 'black',
-      'blur': s.blur, 'sharpen': s.sharpen, 'vignette': s.vignette, 'pixelate': s.pixelate, 'fx': s.fx, 'fxAmount': s.fxAmount, 'denoise': s.denoise, 'stab': s.stab,
+      'blur': s.blur, 'sharpen': s.sharpen, 'vignette': s.vignette, ...pixelSpec(s.pixels, w, h), 'fx': s.fx, 'fxAmount': s.fxAmount, 'denoise': s.denoise, 'stab': s.stab,
       'view360': s.view360?.toJson(),
     });
 
@@ -132,3 +132,10 @@ Map<String, dynamic> textSpec(TextItem t, String png, double widthFrac) => {
       'png': png, 'start': t.startMs, 'end': t.endMs, 'x': t.x, 'y': t.y, 'wf': widthFrac,
       'animIn': t.animIn, 'animOut': t.animOut, 'animMs': t.animMs,
     };
+
+/// How a pixelated clip is sent to the engines: the grid for the output frame.
+Map<String, dynamic> pixelSpec(int pixels, int w, int h) {
+  if (pixels <= 0) return const {'pixCols': 0, 'pixRows': 0};
+  final (cols, rows) = pixelGrid(pixels, w, h);
+  return {'pixCols': cols, 'pixRows': rows};
+}

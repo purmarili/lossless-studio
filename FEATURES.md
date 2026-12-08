@@ -48,7 +48,7 @@ Last updated: 2026-12-08.
 | Colour: brightness, contrast, saturation, warmth, filters | ✅ | ✅ | ✅ | |
 | Rotate, mirror, fit or fill | ✅ | ✅ | ✅ | |
 | Sharpen, blur, vignette, fade from/to black | ✅ | ✅ | ✅ | |
-| Pixelate (blocks of any size), one clip or all | ✅ | ✅ | ✅ | The size is relative to the picture, so it looks the same at every export size |
+| Pixelate: the picture in as many pixels as you choose (1, 4, 8 … 65,536), one clip or all | ✅ | ✅ | ✅ | The number is the whole picture: 1 is one colour, 4 is 2 × 2, 8 is 4 × 2 (2 × 4 on a tall video). A number that cannot be split evenly, such as 7, gives strips |
 | Styles: glitch, VHS, film grain, poster, sketch, negative, mirror | ✅ | ✅ | ✅ | One style per clip with a strength. Windows shows it in the paused preview, not while playing |
 | Zoom, crop, Ken Burns | ✅ | ✅ | ✅ | |
 | Stabilize shaky footage | ✅ | ✅ | ✅ | |

@@ -60,12 +60,13 @@ void main() {
     expect(b.fx, 'none');
     expect(find.text('Strength'), findsOneWidget);
 
-    await t.tap(find.byKey(const Key('pixelate8')));
+    await t.tap(find.byKey(const Key('pixels8')));
     await settle(t);
-    expect(a.pixelate, 8);
-    await t.tap(find.byKey(const Key('pixelateAll')));
+    expect(a.pixels, 8);
+    expect(t.widget<Text>(find.byKey(const Key('pixelsNote'))).data, 'Pixelate: 8 pixels (4 × 2)');
+    await t.tap(find.byKey(const Key('pixelsAll')));
     await settle(t);
-    expect(b.pixelate, 8);
+    expect(b.pixels, 8);
     expect(b.fx, 'none'); // only the pixelation went to all clips
 
     await t.tap(find.byKey(const Key('fxAll')));

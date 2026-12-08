@@ -187,16 +187,38 @@ final class LSCompositor: NSObject, AVVideoCompositing {
       out = (CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: out.clampedToExtent(), kCIInputRadiusKey: 1 + 24 * s.blur])?
         .outputImage ?? out)
     }
-    if s.pixelate > 0 {
-      // Last, so the blocks stay sharp. Counted from the top left corner (y is up in Core Image).
-      let block = max(2, s.pixelate * Double(min(size.width, size.height)) / 1080)
-      out = CIFilter(name: "CIPixellate", parameters: [
-        kCIInputImageKey: out.cropped(to: frame).clampedToExtent(),
-        kCIInputCenterKey: CIVector(x: 0, y: size.height),
-        kCIInputScaleKey: block,
-      ])?.outputImage ?? out
+    if s.pixelated {  // last, so the pixels stay sharp
+      out = pixelate(out.cropped(to: frame), cols: s.pixCols, rows: s.pixRows, size)
     }
     return out.cropped(to: frame)
+  }
+
+  /// The picture as a grid of big pixels. Each one is the average of 64 points spread over its
+  /// area (8 x 8), as in the Android engine, so a single pixel is the colour of the frame.
+  private static let pixelKernel: CIKernel? = CIKernel(source: """
+    kernel vec4 pixels(sampler src, vec2 size, vec2 grid) {
+      vec2 cell = min(floor(destCoord() / size * grid), grid - 1.0);
+      vec4 sum = vec4(0.0);
+      for (int i = 0; i < 8; i++) {
+        for (int j = 0; j < 8; j++) {
+          vec2 p = (cell + (vec2(float(i), float(j)) + 0.5) / 8.0) / grid * size;
+          sum += sample(src, samplerTransform(src, p));
+        }
+      }
+      return sum / 64.0;
+    }
+    """)
+
+  static func pixelate(_ img: CIImage, cols: Int, rows: Int, _ size: CGSize) -> CIImage {
+    let frame = CGRect(origin: .zero, size: size)
+    guard let kernel = pixelKernel else { return img }
+    return kernel.apply(
+      extent: frame,
+      roiCallback: { _, _ in frame },
+      arguments: [
+        img.clampedToExtent(), CIVector(x: size.width, y: size.height),
+        CIVector(x: CGFloat(max(1, cols)), y: CGFloat(max(1, rows))),
+      ]) ?? img
   }
 
   /// A clip's style (the same looks as FxEffect in the Android engine). [img] fills the frame.

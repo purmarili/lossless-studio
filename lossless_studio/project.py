@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -87,17 +88,38 @@ TEXT_ANIMS_OUT = {"none": "None", "fade": "Fade", "pop": "Pop", "slide_down": "S
 
 STILL_LENGTH = 4.0         # default length of a photo / freeze frame
 
-# Pixelate: the size of the squares, as pixels of a picture whose shorter side is 1080.
-# It is relative to the picture, so a video looks the same at every export size.
-PIXELATE_SIZES = (4, 6, 8, 12, 16, 24, 32)
-PIXELATE_MIN, PIXELATE_MAX = 2, 64
+# Pixelate: the number is how many pixels the whole picture is made of
+# (1 = one colour, 4 = 2 x 2, 8 = 4 x 2 on a wide picture and 2 x 4 on a tall one).
+PIXEL_COUNTS = (1, 4, 8, 16, 32, 64, 128, 256, 1024, 4096)
+PIXELS_MAX = 65536
 
 
-def pixel_block(size: int, width: int, height: int) -> int:
-    """Side of the squares in real pixels for a picture of *width* x *height* (0 = off)."""
-    if size < PIXELATE_MIN:
-        return 0
-    return max(2, round(min(size, PIXELATE_MAX) * min(width, height) / 1080))
+def pixel_grid(n: int, width: int, height: int) -> tuple[int, int]:
+    """(columns, rows) for a picture of *width* x *height* made of *n* pixels; (0, 0) = off.
+
+    Of all the ways to write n as columns x rows, the one whose pixels are closest to square.
+    On a tie a wide picture gets more columns and a tall one more rows. When n cannot be
+    split so that it fits the picture, the nearest smaller number that can is used.
+    (The phone apps use the same rule: pixelGrid in mobile/lib/model.dart.)"""
+    if n < 1 or width < 1 or height < 1:
+        return 0, 0
+    n = min(int(n), PIXELS_MAX)
+    while n >= 1:
+        best = None
+        for cols in range(1, n + 1):
+            if n % cols:
+                continue
+            rows = n // cols
+            if cols > width or rows > height:
+                continue
+            off = abs(math.log((width / cols) / (height / rows)))
+            more = cols if width >= height else rows
+            if best is None or off < best[0] - 1e-9 or (abs(off - best[0]) <= 1e-9 and more > best[1]):
+                best = (off, more, cols, rows)
+        if best:
+            return best[2], best[3]
+        n -= 1
+    return 1, 1
 
 
 # Styles: one per clip, with an amount (0..1) where it makes sense. The phone apps use the
@@ -177,7 +199,7 @@ class ClipEdit:
     sharpen: float = 0.0         # 0..1
     vignette: float = 0.0        # 0..1
     blur: float = 0.0            # 0..1
-    pixelate: int = 0            # size of the squares (see pixel_block), 0 = off
+    pixels: int = 0              # pixelate: how many pixels the picture is made of (see pixel_grid), 0 = off
     fx: str = "none"             # style, a key of FX
     fx_amount: float = 0.5       # 0..1, how strong the style is (FX_WITH_AMOUNT)
     stabilize: bool = False
@@ -206,7 +228,7 @@ class ClipEdit:
     @property
     def has_effects(self) -> bool:
         return (self.sharpen > 1e-3 or self.vignette > 1e-3 or self.blur > 1e-3 or self.stabilize
-                or self.pixelate >= PIXELATE_MIN or self.has_fx)
+                or self.pixels >= 1 or self.has_fx)
 
     @property
     def has_fx(self) -> bool:

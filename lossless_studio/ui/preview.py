@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsBlurEffect, QGraphicsEffect, QGr
                                QSlider, QVBoxLayout, QWidget)
 
 from .. import render
-from ..project import OverlayItem, Project, Segment, TextItem, ease, pixel_block
+from ..project import OverlayItem, Project, Segment, TextItem, ease, pixel_grid
 from .textimg import text_image, typewriter_count, typewriter_timing
 
 
@@ -40,7 +40,8 @@ class PixelateEffect(QGraphicsEffect):
 
     def __init__(self, scale_of_view):
         super().__init__()
-        self.block = 8.0                      # side of a square in canvas pixels
+        self.grid = (8, 8)                    # columns, rows of the whole canvas
+        self.canvas = (1920, 1080)
         self.scale_of_view = scale_of_view    # canvas pixels -> pixels on screen
 
     def draw(self, painter):
@@ -50,8 +51,10 @@ class PixelateEffect(QGraphicsEffect):
             self.drawSource(painter)
             return
         ratio = pm.devicePixelRatio() or 1.0
-        b = max(2.0, self.block * self.scale_of_view() * ratio)
-        small = pm.scaled(max(1, round(pm.width() / b)), max(1, round(pm.height() / b)),
+        k = self.scale_of_view() * ratio      # the clip's share of the canvas gets its share of the grid
+        bw = max(1.0, self.canvas[0] / self.grid[0] * k)
+        bh = max(1.0, self.canvas[1] / self.grid[1] * k)
+        small = pm.scaled(max(1, round(pm.width() / bw)), max(1, round(pm.height() / bh)),
                           Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
         small.setDevicePixelRatio(1.0)
         painter.save()
@@ -501,13 +504,13 @@ class Preview(QWidget):
         # blur effect (approximate live)
         cur_item = self.photo if seg.kind == "image" else self.decks[self.cur].item
         eff = cur_item.graphicsEffect()
-        block = pixel_block(seg.edit.pixelate, *self.canvas)
-        if block:                              # pixelate (it comes after the blur, so it wins)
+        grid = pixel_grid(seg.edit.pixels, *self.canvas)
+        if grid[0]:                            # pixelate (it comes after the blur, so it wins)
             if not isinstance(eff, PixelateEffect):
                 eff = PixelateEffect(lambda: self.view.transform().m11())
                 cur_item.setGraphicsEffect(eff)
-            if eff.block != block:
-                eff.block = float(block)
+            if eff.grid != grid or eff.canvas != tuple(self.canvas):
+                eff.grid, eff.canvas = grid, tuple(self.canvas)
                 eff.update()
         elif seg.edit.blur > 1e-3:
             if not isinstance(eff, QGraphicsBlurEffect):
@@ -725,7 +728,7 @@ class Preview(QWidget):
             bars = abs(dw / max(dh, 1) - W / H) > 0.01 and not self.cover
         else:
             bars = False
-        return e.has_color or e.sharpen > 0 or e.blur > 0 or e.vignette > 0 or e.pixelate > 0 or e.has_fx or sdr or \
+        return e.has_color or e.sharpen > 0 or e.blur > 0 or e.vignette > 0 or e.pixels > 0 or e.has_fx or sdr or \
             (bars and self.background == "blur")
 
     def _schedule_still(self):

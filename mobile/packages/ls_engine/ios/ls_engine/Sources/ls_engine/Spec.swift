@@ -59,7 +59,8 @@ struct SegSpec {
   let denoise: Float
   let stab: StabData?
   let view360: View360Spec?
-  let pixelate: Double  // block size in pixels of a 1080p picture, 0 = off
+  let pixCols: Int  // pixelate: the picture as a grid of this many columns and rows
+  let pixRows: Int  // (worked out in lib/spec.dart), 0 = off
   let fx: String  // style: none, glitch, vhs, grain, poster, sketch, negative, mirror
   let fxAmount: Double
 
@@ -68,7 +69,8 @@ struct SegSpec {
   var lengthMs: Int64 { image ? outMs - inMs : Int64((Double(outMs - inMs) / speed).rounded()) }  // rounded like lib/model.dart
   var endMs: Int64 { startMs + lengthMs }
   var hasLook: Bool { brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0 }
-  var hasEffects: Bool { flip || blur > 0 || sharpen > 0 || vignette > 0 || pixelate > 0 || fx != "none" || blurBackground || stab != nil || view360 != nil }
+  var pixelated: Bool { pixCols > 0 && pixRows > 0 }
+  var hasEffects: Bool { flip || blur > 0 || sharpen > 0 || vignette > 0 || pixelated || fx != "none" || blurBackground || stab != nil || view360 != nil }
 
   /// Source time (ms) shown at output time [ms].
   func sourceMs(_ ms: Double) -> Double { Double(inMs) + (ms - Double(startMs)) * (image ? 1 : speed) }
@@ -208,7 +210,7 @@ struct ProjectSpec {
         warmth: d(m, "warmth"), rotate: Int(i(m, "rotate")), flip: b(m, "flip"), fill: b(m, "fill"),
         blurBackground: s(m, "bg") == "blur", blur: d(m, "blur"), sharpen: d(m, "sharpen"),
         vignette: d(m, "vignette"), denoise: Float(d(m, "denoise")), stab: StabData.parse(m["stab"]),
-        view360: View360Spec.parse(m["view360"]), pixelate: d(m, "pixelate"),
+        view360: View360Spec.parse(m["view360"]), pixCols: Int(i(m, "pixCols")), pixRows: Int(i(m, "pixRows")),
         fx: s(m, "fx", "none"), fxAmount: d(m, "fxAmount", 0.5))
     }
     return ProjectSpec(

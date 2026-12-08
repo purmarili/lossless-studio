@@ -21,7 +21,8 @@ Read this first when picking the work up on another computer. The app itself is 
   that iOS interrupts starts again when the app is back on screen, see `Exporter.swift`).
 * Version 1.2.0 (2026-12-08; iPhone on TestFlight, **Android held back until Google has approved the
   pending Play release**, by the owner's decision): pixelate and styles
-  (`PixelateEffect` / `FxEffect` in `Effects.kt`, `style()` and CIPixellate in `Compositor.swift`),
+  (`PixelateEffect` / `FxEffect` in `Effects.kt`, `style()` and `pixelate()` in `Compositor.swift`;
+  the pixel count becomes a grid in `pixelGrid`, `lib/model.dart`),
   an export quality (`qualityBitrate` in `lib/model.dart`; Android sets the encoder's bit rate,
   the iPhone can only hold its preset below a size with `fileLengthLimit`), and a dialog when a
   few added clips lie the other way than the rest (`turnedOtherWay`). Android: engine and UI

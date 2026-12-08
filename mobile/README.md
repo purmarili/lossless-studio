@@ -24,7 +24,8 @@ and autosaved projects. Exports are lossless when nothing needs re-encoding. An 
 turned into a video clip when it is added (`Gif.kt`, `Gif.swift`). Before an export the app shows
 about how large the video will be and how much storage is free.
 
-The **Style** tool of a clip pixelates it (blocks of any size) or gives it a look: glitch, VHS,
+The **Style** tool of a clip pixelates it (you choose how many pixels the whole picture has: 1, 4,
+8 … up to 65,536) or gives it a look: glitch, VHS,
 film grain, poster, sketch, negative or mirror; both can be copied to all clips. The export sheet
 has a **Quality** choice for re-encoded exports (Automatic, Smaller file, Balanced, High, or a
 custom bit rate) and shows the recommended upper limit. On iPhone the system encoder chooses the

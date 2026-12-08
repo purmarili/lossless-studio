@@ -243,33 +243,36 @@ insp.segment_page._kb_preset(*[__import__("lossless_studio.project", fromlist=["
 insp.segment_page._look_preset("warm")
 assert last.edit.tf_end is not None and last.edit.look == "warm"
 
-# pixelate: a chip, a typed size, then the same for every clip (one undo step)
+# pixelate: a chip, a typed number of pixels, then the same for every clip (one undo step)
 insp.segment_page.tabs.setCurrentIndex(2)
 page = insp.segment_page
 next(b for b in page.pixel_group.buttons() if b.property("pixels") == 16).click()
-assert last.edit.pixelate == 16 and last.edit.has_visual and page.pixel_spin.value() == 16
+assert last.edit.pixels == 16 and last.edit.has_visual and page.pixel_spin.value() == 16
+assert page.pixel_info.text().startswith("16 pixels: "), page.pixel_info.text()
 win._seek(win.project.starts()[-1] + 0.5)
 assert isinstance(pv.decks[pv.cur].item.graphicsEffect(), mw_preview.PixelateEffect)
 pump(lambda: pv.still.isVisible(), 60)                 # the exact picture, made by FFmpeg
 shot("13b_pixelate")
 page.pixel_spin.setValue(10)
-assert last.edit.pixelate == 10 and not any(b.isChecked() for b in page.pixel_group.buttons())
+assert last.edit.pixels == 10 and not any(b.isChecked() for b in page.pixel_group.buttons())
 page.pixel_all.click()
-assert all(x.edit.pixelate == 10 for x in win.project.segments)
+assert all(x.edit.pixels == 10 for x in win.project.segments)
 win.undo()
 last = win.project.segments[-1]                         # undo puts a copy of the project back
-assert [x.edit.pixelate for x in win.project.segments].count(10) == 1 and last.edit.pixelate == 10
+assert [x.edit.pixels for x in win.project.segments].count(10) == 1 and last.edit.pixels == 10
 next(b for b in page.pixel_group.buttons() if b.property("pixels") == 0).click()
-assert last.edit.pixelate == 0
-next(b for b in page.pixel_group.buttons() if b.property("pixels") == 24).click()
-assert last.edit.pixelate == 24
+assert last.edit.pixels == 0 and page.pixel_info.text() == ""
+next(b for b in page.pixel_group.buttons() if b.property("pixels") == 1).click()
+assert last.edit.pixels == 1 and page.pixel_info.text() == "1 pixel: 1 × 1", page.pixel_info.text()
+next(b for b in page.pixel_group.buttons() if b.property("pixels") == 256).click()
+assert last.edit.pixels == 256
 
 # styles: a chip and its amount, then the same for every clip (one undo step)
 fx_chip = lambda key: next(b for b in page.fx_group.buttons() if b.property("fx") == key)  # noqa: E731
 assert [b.property("fx") for b in page.fx_group.buttons()] == ["none", "glitch", "vhs", "grain", "poster",
                                                                "sketch", "negative", "mirror"]
 assert fx_chip("none").isChecked() and not page.fx_amount.isEnabled()
-last.edit.pixelate = 0
+last.edit.pixels = 0
 fx_chip("sketch").click()
 assert last.edit.fx == "sketch" and last.edit.has_visual and page.fx_amount.isEnabled()
 page.fx_amount.slider.setValue(80)
@@ -286,7 +289,7 @@ last = win.project.segments[-1]
 assert [x.edit.fx for x in win.project.segments].count("mirror") == 1 and last.edit.fx == "mirror"
 fx_chip("none").click()
 assert last.edit.fx == "none"
-last.edit.pixelate = 24
+last.edit.pixels = 256
 
 # transition between the first two clips
 win._select("transition", win.project.segments[0].id)

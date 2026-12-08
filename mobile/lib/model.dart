@@ -118,14 +118,35 @@ const styles = <String, String>{
 /// Styles that have no strength to set.
 const stylesWithoutAmount = {'none', 'negative', 'mirror'};
 
-/// Pixelate: the picture is drawn in square blocks. The number is the block size in pixels of
-/// a 1080p picture, so a clip looks the same at every export size (see [pixelBlock]).
-const maxPixelate = 64;
-const pixelatePresets = [4, 6, 8, 12, 16, 24, 32];
+/// Pixelate: the whole picture is made of this many pixels (1 = one colour, 4 = 2 x 2 ...).
+const maxPixels = 65536;
+const pixelPresets = [1, 4, 8, 16, 32, 64, 128, 256, 1024, 4096];
 
-/// The real block size in pixels for a [w] x [h] picture (the engines use the same rule).
-double pixelBlock(int pixelate, int w, int h) =>
-    pixelate <= 0 ? 0 : math.max(2.0, pixelate * math.min(w, h) / 1080);
+/// The grid (columns, rows) for a picture of [n] pixels in a [w] x [h] frame: the split of n
+/// into columns x rows whose pixels are closest to square. A number that cannot be split well
+/// (7 = 7 x 1) gives strips. The desktop app uses the same rule (pixel_grid in project.py).
+(int, int) pixelGrid(int n, int w, int h) {
+  n = n.clamp(1, maxPixels).toInt();
+  w = math.max(1, w);
+  h = math.max(1, h);
+  for (; n >= 1; n--) {
+    (int, int)? best;
+    var bestErr = double.infinity;
+    for (var cols = 1; cols <= n; cols++) {
+      if (n % cols != 0) continue;
+      final rows = n ~/ cols;
+      if (cols > w || rows > h) continue;
+      final err = math.log((w / cols) / (h / rows)).abs();
+      // On a tie: more columns for a wide picture, more rows for a tall one.
+      if (err < bestErr - 1e-9 || ((err - bestErr).abs() <= 1e-9 && w >= h)) {
+        best = (cols, rows);
+        bestErr = err;
+      }
+    }
+    if (best != null) return best;
+  }
+  return (1, 1);
+}
 
 /// Clip speeds. Above [timelapseSpeed] a clip is a time-lapse: its own sound is left out (it would
 /// only be noise), and music and voice-overs keep their normal speed over the shortened picture.
@@ -146,7 +167,7 @@ class Segment {
   bool flip = false;
   bool fill = false; // crop to fill the frame instead of bars
   double blur = 0, sharpen = 0, vignette = 0; // 0..1
-  int pixelate = 0; // block size (see pixelBlock), 0 = off
+  int pixels = 0; // pixelate: the picture is made of this many pixels (see pixelGrid), 0 = off
   String fx = 'none'; // style, see [styles]
   double fxAmount = 0.5; // 0..1, how strong the style is
   double denoise = 0; // speech noise reduction 0..1
@@ -174,7 +195,7 @@ class Segment {
   int get maxOutMs => isImage ? 60000 : media.durationMs;
   bool get hasLook => brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0;
   bool get hasEffects =>
-      flip || blur > 0 || sharpen > 0 || vignette > 0 || pixelate > 0 || fx != 'none' || fadeInMs > 0 || fadeOutMs > 0 || !zoom.isNone || stab != null || view360 != null;
+      flip || blur > 0 || sharpen > 0 || vignette > 0 || pixels > 0 || fx != 'none' || fadeInMs > 0 || fadeOutMs > 0 || !zoom.isNone || stab != null || view360 != null;
 
   /// A 360° clip (equirectangular: twice as wide as it is high).
   bool get is360 => !isImage && media.height > 0 && (media.width / media.height - 2).abs() < 0.02;
@@ -214,7 +235,7 @@ class Segment {
         'id': id, 'media': media.toJson(), 'in': inMs, 'out': outMs, 'speed': speed,
         'volume': volume, 'muted': muted, 'brightness': brightness, 'contrast': contrast,
         'saturation': saturation, 'warmth': warmth, 'look': look, 'rotate': rotate, 'flip': flip,
-        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette, 'pixelate': pixelate, 'fx': fx, 'fxAmount': fxAmount, 'denoise': denoise, 'stab': stab,
+        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette, 'pixels': pixels, 'fx': fx, 'fxAmount': fxAmount, 'denoise': denoise, 'stab': stab,
         'view360': view360?.toJson(), 'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'audioFadeIn': audioFadeInMs, 'audioFadeOut': audioFadeOutMs,
         'zoom': zoom.toJson(), 'transition': transition, 'transitionMs': transitionMs,
         'reversedFrom': reversedFrom,
@@ -236,7 +257,7 @@ class Segment {
     ..blur = _d(m['blur'])
     ..sharpen = _d(m['sharpen'])
     ..vignette = _d(m['vignette'])
-    ..pixelate = _i(m['pixelate']).clamp(0, maxPixelate).toInt()
+    ..pixels = _i(m['pixels']).clamp(0, maxPixels).toInt()
     ..fx = styles.containsKey(m['fx']) ? m['fx'] as String : 'none'
     ..fxAmount = _d(m['fxAmount'], 0.5).clamp(0.0, 1.0).toDouble()
     ..denoise = _d(m['denoise'])

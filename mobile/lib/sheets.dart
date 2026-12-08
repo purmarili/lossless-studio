@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'editor.dart';
 import 'engine.dart';
 import 'eta.dart';
-import 'main.dart' show accent;
+import 'main.dart' show accent, askText;
 import 'model.dart';
 import 'spec.dart';
 import 'store.dart';
@@ -336,37 +336,56 @@ Future<void> showStyleSheet(EditorScreenState ed, Segment s) => _toolSheet(ed, '
                   s.volume = (v * 20).round() / 20;
                   s.muted = false;
                 })),
-        _slider(
-            label: 'Pixelate', value: s.pixelate.toDouble(), min: 0, max: maxPixelate.toDouble(),
-            format: (v) => v < 1 ? 'Off' : '${v.round()}',
-            onChanged: (v) => apply(() => s.pixelate = v.round() < 2 ? 0 : v.round())),
+        const SizedBox(height: 4),
+        Builder(builder: (_) {
+          final (w, h) = ed.project.canvas();
+          final (cols, rows) = pixelGrid(math.max(1, s.pixels), w, h);
+          return Text(
+            s.pixels == 0
+                ? 'Pixelate: the whole picture in as few pixels as you like'
+                : 'Pixelate: ${s.pixels} pixel${s.pixels == 1 ? '' : 's'} ($cols × $rows)',
+            key: const Key('pixelsNote'),
+            style: const TextStyle(color: Colors.white70),
+          );
+        }),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (final n in [0, ...pixelPresets])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  key: Key('pixels$n'),
+                  label: Text(n == 0 ? 'Off' : '$n'),
+                  selected: s.pixels == n,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => apply(() => s.pixels = n),
+                ),
+              ),
+          ]),
+        ),
         Row(children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                for (final n in [0, ...pixelatePresets])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      key: Key('pixelate$n'),
-                      label: Text(n == 0 ? 'Off' : '$n'),
-                      selected: s.pixelate == n,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => apply(() => s.pixelate = n),
-                    ),
-                  ),
-              ]),
-            ),
+          TextButton.icon(
+            key: const Key('pixelsOther'),
+            icon: const Icon(Icons.edit, size: 18),
+            label: const Text('Any number'),
+            onPressed: () async {
+              final text = await askText(ed.context, 'How many pixels? (1 to $maxPixels)', s.pixels > 0 ? '${s.pixels}' : '', action: 'Set');
+              final n = int.tryParse((text ?? '').trim());
+              if (n == null) return;
+              apply(() => s.pixels = n.clamp(0, maxPixels).toInt());
+            },
           ),
+          const Spacer(),
           TextButton(
-            key: const Key('pixelateAll'),
+            key: const Key('pixelsAll'),
             onPressed: () {
               for (final o in ed.project.segments) {
-                o.pixelate = s.pixelate;
+                o.pixels = s.pixels;
               }
               ed.live();
-              ed.toast(s.pixelate == 0 ? 'Pixelate is off for all clips' : 'All clips are pixelated');
+              ed.toast(s.pixels == 0 ? 'Pixelate is off for all clips' : 'All clips are pixelated');
             },
             child: const Text('All clips'),
           ),

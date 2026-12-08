@@ -59,24 +59,6 @@ Future<(ByteData, int, int)> pixels(String uri, int ms) async {
   return ((await img.toByteData(format: ui.ImageByteFormat.rawRgba))!, img.width, img.height);
 }
 
-/// How much of the picture at [ms] of [uri] is detail: the share of neighbouring points
-/// (2 pixels apart) that clearly differ, in the top left corner of [right] x [bottom] pixels.
-/// Big flat blocks give a low number.
-Future<double> detail(String uri, int ms, {required int right, required int bottom}) async {
-  final (px, width, height) = await pixels(uri, ms);
-  var changes = 0, pairs = 0;
-  for (var y = 2; y < math.min(bottom, height); y++) {
-    for (var x = 2; x < math.min(right, width - 2); x++) {
-      final a = (y * width + x) * 4, b = a + 8;
-      final d = (px.getUint8(a) - px.getUint8(b)).abs() + (px.getUint8(a + 1) - px.getUint8(b + 1)).abs() +
-          (px.getUint8(a + 2) - px.getUint8(b + 2)).abs();
-      pairs++;
-      if (d > 24) changes++;
-    }
-  }
-  return changes / pairs;
-}
-
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -267,22 +249,53 @@ void main() {
     expect(out.durationMs, inInclusiveRange(4900, 5600));
   });
 
-  testWidgets('a pixelated clip is exported in big blocks', (_) async {
-    final p = Project(name: 'Pixels')..segments.add(Segment(video)..pixelate = 64);
-    final (w, h) = p.canvas();
-    final (mode, _) = await Engine.plan(buildSpec(p, w, h, original: true));
-    expect(mode, 'encode');
-    final done = await export(p, 'it_pixelate');
-    final out = await Engine.probe(done['uri'] as String);
-    expect((out.width, out.height), (320, 180));
-    expect(out.durationMs, inInclusiveRange(3700, 4300));
-    // The corner with the running clock is full of fine detail. 64 on a 180-pixel-high picture
-    // gives blocks of about 11 pixels: far fewer changes from one point to the next.
-    final plain = await detail(video.uri, 2000, right: 100, bottom: 36);
-    final blocks = await detail(done['uri'] as String, 2000, right: 100, bottom: 36);
-    debugPrint('detail: plain $plain, pixelated $blocks');
-    expect(plain, greaterThan(0.2));
-    expect(blocks, lessThan(plain * 0.6), reason: 'plain $plain, pixelated $blocks');
+  testWidgets('a pixelated clip is exported with exactly as many pixels as asked', (_) async {
+    // The colours in the middle of every big pixel of the picture at 2 s.
+    Future<List<List<int>>> grid(int n, String name) async {
+      final p = Project(name: 'Pixels')..segments.add(Segment(video)..pixels = n);
+      final (w, h) = p.canvas();
+      final (mode, _) = await Engine.plan(buildSpec(p, w, h, original: true));
+      expect(mode, 'encode');
+      final done = await export(p, name);
+      final out = await Engine.probe(done['uri'] as String);
+      expect((out.width, out.height), (320, 180));
+      expect(out.durationMs, inInclusiveRange(3700, 4300));
+      final (px, pw, ph) = await pixels(done['uri'] as String, 2000);
+      final (cols, rows) = pixelGrid(n, w, h);
+      final cells = <List<int>>[];
+      for (var r = 0; r < rows; r++) {
+        for (var c = 0; c < cols; c++) {
+          // Every pixel is one flat colour: its corners look like its middle.
+          final at = <List<int>>[];
+          for (final (fx, fy) in const [(0.5, 0.5), (0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)]) {
+            final x = ((c + fx) / cols * pw).floor(), y = ((r + fy) / rows * ph).floor();
+            final i = (y * pw + x) * 4;
+            at.add([px.getUint8(i), px.getUint8(i + 1), px.getUint8(i + 2)]);
+          }
+          for (final q in at.skip(1)) {
+            for (var k = 0; k < 3; k++) {
+              expect((q[k] - at.first[k]).abs(), lessThan(40), reason: '$n pixels: pixel $c,$r is not one colour: $at');
+            }
+          }
+          cells.add(at.first);
+        }
+      }
+      return cells;
+    }
+
+    final one = await grid(1, 'it_pixels_1');
+    final four = await grid(4, 'it_pixels_4');
+    final eight = await grid(8, 'it_pixels_8');
+    debugPrint('pixels: 1 -> $one, 4 -> $four, 8 -> $eight');
+    expect((one.length, four.length, eight.length), (1, 4, 8));
+    // Colour bars: with 8 pixels (4 x 2) the columns differ clearly from each other.
+    int far(List<int> a, List<int> b) => (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs();
+    expect(far(eight[0], eight[3]), greaterThan(60), reason: 'the 8 pixels all look the same: $eight');
+    // One pixel is the colour of the whole frame: between the darkest and brightest of the four.
+    for (var k = 0; k < 3; k++) {
+      final lo = four.map((c) => c[k]).reduce(math.min), hi = four.map((c) => c[k]).reduce(math.max);
+      expect(one.single[k], inInclusiveRange(lo - 30, hi + 30), reason: '1 pixel $one against 4 pixels $four');
+    }
   });
 
   testWidgets('every style is exported and changes the picture', (_) async {

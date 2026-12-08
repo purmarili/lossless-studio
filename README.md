@@ -140,8 +140,10 @@ The window has four parts:
 
 In the **Effects** tab of a selected clip:
 
-- **Pixelate** draws the picture in square blocks: pick 4, 6, 8 … 32 or type any size from 2 to 64.
-  The size is counted on a 1080p picture, so a clip looks the same whether you export in 720p or 4K.
+- **Pixelate** builds the picture from as many pixels as you choose: pick 1, 4, 8, 16 … 4096 or type
+  any number up to 65536. 1 makes the whole picture one colour, 4 is 2 × 2, 8 is 4 × 2 on a wide
+  video and 2 × 4 on a tall one. The app picks the grid whose pixels are closest to square and shows
+  it next to the number (a number like 7 can only be 7 × 1). The result is the same at every export size.
 - **Style** gives the clip a look: Glitch, VHS, Film grain, Poster, Sketch, Negative or Mirror, with
   an Amount slider where it makes sense.
 - **Apply to all clips** copies the setting to the whole timeline (one undo step).
