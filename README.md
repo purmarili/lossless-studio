@@ -148,8 +148,9 @@ In the **Effects** tab of a selected clip:
   an Amount slider where it makes sense.
 - **Apply to all clips** copies the setting to the whole timeline (one undo step).
 
-The paused preview shows the exact result. While playing, pixelation is approximated and styles
-are not shown. Such clips are re-encoded on export; untouched clips are still copied.
+The paused preview shows the exact result. While the video plays you see a close, quickly drawn
+version of the style and the pixelation, so you can judge the look in motion. Such clips are
+re-encoded on export; untouched clips are still copied.
 
 ### AI upscaling
 
@@ -349,6 +350,6 @@ build.ps1                     Windows build script
 
 ## License
 
-The app's source code is released under the [MIT License](LICENSE).
+Made by Jemali Vashakmadze. The app's source code is released under the [MIT License](LICENSE).
 
 The Windows download also bundles FFmpeg (GPL-3.0), whisper.cpp (MIT) and Qt/PySide6 (LGPL-3.0); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). FFmpeg and whisper.cpp run as separate programs and are not linked into the app.

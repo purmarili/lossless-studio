@@ -10,7 +10,7 @@ Last updated: 2026-12-08.
 
 | App | Version | Status |
 |---|---|---|
-| Windows | 1.8.0 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. 1.8.0 (2026-12-08) added pixelate, styles, export quality, AI upscaling and the note about clips that need rotating. |
+| Windows | 1.8.1 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. 1.8.0 and 1.8.1 (2026-12-08) added pixelate, styles, export quality, AI upscaling and the note about clips that need rotating. |
 | iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (export fix, time-lapse speeds, GIFs, size before export, Info) was submitted for review on 2026-12-05 and is released automatically when approved. Version 1.2.0 (pixelate, styles, export quality, the note about clips that need rotating) went to TestFlight on 2026-12-08 and is not submitted to the App Store yet. |
 | Android | 1.0.0 | Closed test on Google Play. Production needs 12 testers for 14 days. Version 1.1.0 was sent to the closed test on 2026-12-05 (in Google's review). Version 1.2.0 is built but held back: no new Android build goes to Play until Google has approved what is there. |
 
@@ -49,7 +49,7 @@ Last updated: 2026-12-08.
 | Rotate, mirror, fit or fill | ✅ | ✅ | ✅ | |
 | Sharpen, blur, vignette, fade from/to black | ✅ | ✅ | ✅ | |
 | Pixelate: the picture in as many pixels as you choose (1, 4, 8 … 65,536), one clip or all | ✅ | ✅ | ✅ | The number is the whole picture: 1 is one colour, 4 is 2 × 2, 8 is 4 × 2 (2 × 4 on a tall video). A number that cannot be split evenly, such as 7, gives strips |
-| Styles: glitch, VHS, film grain, poster, sketch, negative, mirror | ✅ | ✅ | ✅ | One style per clip with a strength. Windows shows it in the paused preview, not while playing |
+| Styles: glitch, VHS, film grain, poster, sketch, negative, mirror | ✅ | ✅ | ✅ | One style per clip with a strength. Windows: the paused preview is exact, while playing a quick version is shown |
 | Zoom, crop, Ken Burns | ✅ | ✅ | ✅ | |
 | Stabilize shaky footage | ✅ | ✅ | ✅ | |
 | Transitions between clips | 13 | 7 | 7 | |

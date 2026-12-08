@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, Q
                                QGridLayout, QHBoxLayout, QLabel, QPushButton, QRadioButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
-from .. import compat
+from .. import APP_NAME, APP_VERSION, compat
 from ..project import QUALITIES
 from . import theme
 
@@ -267,6 +267,50 @@ class InfoDialog(QDialog):
     def _copy(self):
         QApplication.clipboard().setText(self.text())
         self.copy_btn.setText("Copied")
+
+
+AUTHOR = "Jemali Vashakmadze"
+HOMEPAGE = "https://github.com/purmarili/lossless-studio"
+
+
+class AboutDialog(QDialog):
+    """The app's name and version, who made it and where it lives."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle(f"About {APP_NAME}")
+        self.setMinimumWidth(460)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 22, 24, 20)
+        lay.setSpacing(10)
+        t = QLabel(APP_NAME)
+        t.setObjectName("dialogTitle")
+        lay.addWidget(t)
+        self.version = QLabel(f"Version {APP_VERSION}")
+        self.version.setObjectName("muted")
+        lay.addWidget(self.version)
+        self.author = QLabel(f"Made by {AUTHOR}")
+        self.author.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(self.author)
+        self.link = QLabel(f'<a href="{HOMEPAGE}" style="color:#7aa7ff">{HOMEPAGE.removeprefix("https://")}</a>')
+        self.link.setTextFormat(Qt.TextFormat.RichText)
+        self.link.setOpenExternalLinks(True)
+        self.link.setToolTip("Source code, new versions and the place to report a problem")
+        lay.addWidget(self.link)
+        note = QLabel("Free and open source (MIT License). The download also contains FFmpeg, whisper.cpp, "
+                      "Real-ESRGAN and Qt: see THIRD_PARTY_NOTICES.md next to the app.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        ok = QPushButton("Close")
+        ok.setObjectName("primary")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        row.addWidget(ok)
+        lay.addSpacing(4)
+        lay.addLayout(row)
 
 
 def fmt_mbps(v: float) -> str:

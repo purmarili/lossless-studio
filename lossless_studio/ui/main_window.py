@@ -22,7 +22,7 @@ from ..project import (DEFAULT_QUALITY, PRESETS, QUALITIES, STILL_LENGTH, AudioI
                        Segment, TextItem, orientation_outliers)
 from . import theme
 from .clip_list import ID_ROLE, BinDelegate, BinList
-from .dialogs import FrameRateDialog, InfoDialog, ask, ask_export, ask_upscale, inform
+from .dialogs import AboutDialog, FrameRateDialog, InfoDialog, ask, ask_export, ask_upscale, inform
 from .inspector import Inspector
 from .mediaimport import load_photo
 from .preview import Preview, fmt_time
@@ -158,6 +158,11 @@ class MainWindow(QMainWindow):
         self.open_btn = QPushButton("Choose folder…")
         self.open_btn.clicked.connect(self.choose_folder)
         head.addWidget(self.open_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.about_btn = QPushButton("About")
+        self.about_btn.setObjectName("ghost")
+        self.about_btn.setToolTip("Version, who made the app and where to find it")
+        self.about_btn.clicked.connect(self.show_about)
+        head.addWidget(self.about_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(head)
 
         frow = QHBoxLayout()
@@ -1098,6 +1103,10 @@ class MainWindow(QMainWindow):
         from ..media import clip_info
         self.info_dialog = InfoDialog(self, clip.name, clip_info(clip) + list(extra or []))
         self.info_dialog.exec()
+
+    def show_about(self):
+        self.about_dialog = AboutDialog(self)
+        self.about_dialog.exec()
 
     def info_button(self):
         """The toolbar's Info button: tells the user what to do when nothing is selected."""

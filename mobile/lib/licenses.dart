@@ -23,7 +23,7 @@ void showAbout(BuildContext context) {
   showAboutDialog(
     context: context,
     applicationName: 'Lossless Studio',
-    applicationLegalese: 'MIT licence · github.com/purmarili/lossless-studio',
+    applicationLegalese: 'Made by Jemali Vashakmadze\nMIT licence · github.com/purmarili/lossless-studio',
     children: const [
       Padding(
         padding: EdgeInsets.only(top: 16),

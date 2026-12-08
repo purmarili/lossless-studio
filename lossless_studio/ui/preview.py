@@ -11,6 +11,8 @@ is rendered by FFmpeg with the very same filters the export uses.
 from __future__ import annotations
 
 import itertools
+import os
+import random
 import time
 from pathlib import Path
 
@@ -34,35 +36,233 @@ def fmt_time(t: float) -> str:
     return f"{int(m)}:{s:04.1f}"
 
 
+# ------------------------------------------------------------------------------------------
+# Live styles: what a clip's style looks like while the video plays. They are drawn with
+# QPainter blend modes on the picture as it is on screen, so they cost a few milliseconds a
+# frame. They follow the export's filters (render.style_filters) closely, not exactly: the
+# paused preview and the export show the real thing.
+# ------------------------------------------------------------------------------------------
+
+_Mode = QPainter.CompositionMode
+SLOW_STYLES = ("vhs", "poster", "sketch")     # about 8 ms a frame at 1280 x 720, the others 1 to 2 ms
+LIVE_STYLE_WIDTH = 1700                       # wider pictures get the slow styles at half size
+_noise_tile: QPixmap | None = None
+_POSTER_TABLES: dict[int, list[int]] = {}
+
+
+def _noise() -> QPixmap:
+    """A square of random grey dots, made once and laid out as tiles."""
+    global _noise_tile
+    if _noise_tile is None:
+        n = 256
+        img = QImage(os.urandom(n * n), n, n, n, QImage.Format.Format_Grayscale8).copy()
+        _noise_tile = QPixmap.fromImage(img)
+    return _noise_tile
+
+
+def _blank(src: QPixmap) -> QPixmap:
+    out = QPixmap(src.size())
+    out.fill(Qt.GlobalColor.black)
+    return out
+
+
+def _channel(src: QPixmap, color: QColor, dx: int) -> QPixmap:
+    """One colour channel of *src*, moved *dx* pixels sideways (the edge is smeared)."""
+    out = _blank(src)
+    p = QPainter(out)
+    if dx:
+        p.drawPixmap(0, 0, src)
+    p.drawPixmap(dx, 0, src)
+    p.setCompositionMode(_Mode.CompositionMode_Multiply)
+    p.fillRect(out.rect(), color)
+    p.end()
+    return out
+
+
+def _split(src: QPixmap, d: int) -> QPixmap:
+    """Red moved left and blue moved right by *d* pixels."""
+    out = _channel(src, QColor(255, 0, 0), -d)
+    p = QPainter(out)
+    p.setCompositionMode(_Mode.CompositionMode_Plus)
+    p.drawPixmap(0, 0, _channel(src, QColor(0, 255, 0), 0))
+    p.drawPixmap(0, 0, _channel(src, QColor(0, 0, 255), d))
+    p.end()
+    return out
+
+
+def _grey(src: QPixmap) -> QPixmap:
+    return QPixmap.fromImage(src.toImage().convertToFormat(QImage.Format.Format_Grayscale8))
+
+
+def _grain(out: QPixmap, opacity: float, cell: int = 1):
+    """Moving noise over *out*: the tiles are laid out from a new place every time."""
+    tile = _noise()
+    p = QPainter(out)
+    p.setOpacity(max(0.0, min(1.0, opacity)))   # mixed in, so it shows on every colour
+    if cell > 1:
+        p.scale(cell, cell)
+    p.drawTiledPixmap(QRectF(0, 0, out.width(), out.height()), tile,
+                      QPointF(random.randrange(tile.width()), random.randrange(tile.height())))
+    p.end()
+
+
+def _poster_table(n: int) -> list[int]:
+    """The colours a picture with *n* levels a channel can have (at most 256: with 7 or 8
+    levels red and blue get 6, which is hard to tell apart on a moving picture)."""
+    if n not in _POSTER_TABLES:
+        r, g, b = (n, n, n) if n ** 3 <= 256 else (6, 7, 6)
+        lv = lambda k: [round(i * 255 / (k - 1)) for i in range(k)]  # noqa: E731
+        _POSTER_TABLES[n] = [0xFF000000 | (x << 16) | (y << 8) | z for x in lv(r) for y in lv(g) for z in lv(b)]
+    return _POSTER_TABLES[n]
+
+
+def live_style(src: QPixmap, fx: str, amount: float, canvas_w: float, canvas_h: float, k: float) -> QPixmap:
+    """*src* (a clip as it is on screen) with the style *fx*. *k* is the number of screen
+    pixels a canvas pixel takes, so shifts and scan lines get the size they have in the export.
+    Returns *src* itself for an unknown style."""
+    a = max(0.0, min(1.0, amount))
+    if src.devicePixelRatio() != 1.0:
+        src = QPixmap(src)
+        src.setDevicePixelRatio(1.0)
+    w, h = src.width(), src.height()
+    if fx == "glitch":
+        return _split(src, max(1, round(a * 0.02 * canvas_w * k)))
+    if fx == "vhs":
+        out = _split(src, max(1, round(0.003 * canvas_w * k)))
+        grey = _grey(out)
+        p = QPainter(out)
+        p.setOpacity(0.2)                                  # saturation 0.8
+        p.drawPixmap(0, 0, grey)
+        p.setOpacity(1.0)
+        # scan lines from the top: the first half of every period is darker
+        period = max(2, 2 * round(max(2, 2 * round(2 * min(canvas_w, canvas_h) / 1080)) * k / 2))
+        lines = QPixmap(1, period)
+        lines.fill(Qt.GlobalColor.transparent)
+        q = QPainter(lines)
+        q.fillRect(0, 0, 1, period // 2, QColor(0, 0, 0, round(255 * (0.15 + 0.3 * a))))
+        q.end()
+        p.fillRect(out.rect(), QBrush(lines))
+        p.end()
+        _grain(out, 0.06)
+        return out
+    if fx == "grain":
+        out = QPixmap(src)
+        _grain(out, a * 0.35, max(1, round(min(canvas_w, canvas_h) * k / 720)))
+        return out
+    if fx == "poster":
+        n = max(2, round(8 - 5 * a))
+        img = src.toImage().convertToFormat(
+            QImage.Format.Format_Indexed8, _poster_table(n),
+            Qt.ImageConversionFlag.ThresholdDither | Qt.ImageConversionFlag.AvoidDither)
+        return QPixmap.fromImage(img)
+    if fx == "sketch":
+        grey = _grey(src)
+        edges = _blank(src)
+        p = QPainter(edges)
+        for dx, dy in ((1, 0), (0, 1)):                    # how much each point differs from its neighbour
+            d = QPixmap(grey)
+            q = QPainter(d)
+            q.setCompositionMode(_Mode.CompositionMode_Difference)
+            q.drawPixmap(dx, dy, grey)
+            q.end()
+            p.setCompositionMode(_Mode.CompositionMode_Plus)
+            p.drawPixmap(0, 0, d)
+        # stronger lines: the picture is added to itself (about what the Sobel filter gives)
+        gain = 3.0 * (1 + 4 * a)
+        have = 1.0
+        while have < gain - 1e-6:
+            step = min(have, gain - have)
+            p.setOpacity(step / have)
+            p.drawPixmap(0, 0, edges.copy())
+            have += step
+        p.setOpacity(1.0)
+        p.setCompositionMode(_Mode.CompositionMode_Difference)   # black lines on white
+        p.fillRect(edges.rect(), Qt.GlobalColor.white)
+        p.end()
+        return edges
+    if fx == "negative":
+        out = QPixmap(src)
+        p = QPainter(out)
+        p.setCompositionMode(_Mode.CompositionMode_Difference)
+        p.fillRect(out.rect(), Qt.GlobalColor.white)
+        p.end()
+        return out
+    if fx == "mirror":
+        out = QPixmap(src)
+        half = w // 2
+        p = QPainter(out)
+        p.setTransform(QTransform(-1, 0, 0, 1, w, 0))      # x -> w - x
+        p.drawPixmap(QRectF(0, 0, half, h), src, QRectF(0, 0, half, h))
+        p.end()
+        return out
+    return src
+
+
 class PixelateEffect(QGraphicsEffect):
-    """Live stand-in for the export's pixelate filter: the item is drawn in big squares.
-    (The squares follow the clip, not the canvas; the paused preview shows the exact picture.)"""
+    """Live stand-in for the export's style, blur and pixelate filters, in that order: the
+    item is drawn with its style, softened, and in big squares. (They follow the clip, not the
+    canvas; the paused preview shows the exact picture.) A clip that is only blurred uses Qt's
+    own blur effect instead."""
 
     def __init__(self, scale_of_view):
         super().__init__()
-        self.grid = (8, 8)                    # columns, rows of the whole canvas
+        self.grid = (0, 0)                    # columns, rows of the whole canvas; (0, 0) = no pixelate
         self.canvas = (1920, 1080)
+        self.fx = "none"
+        self.amount = 0.5
+        self.blur = 0.0                       # the clip's blur setting, 0..1
         self.scale_of_view = scale_of_view    # canvas pixels -> pixels on screen
+        self.last_ms = 0.0                    # how long the last frame took (for the tests)
 
     def draw(self, painter):
         got = self.sourcePixmap(Qt.CoordinateSystem.DeviceCoordinates)
-        pm, offset = got if isinstance(got, tuple) else (got, None)
-        if pm is None or pm.isNull() or offset is None:
+        pm = got[0] if isinstance(got, tuple) else got
+        if pm is None or pm.isNull():
             self.drawSource(painter)
             return
+        # where the picture goes on screen (PySide hands back the pixmap without its position)
+        offset = self.sourceBoundingRect(Qt.CoordinateSystem.DeviceCoordinates).topLeft()
+        began = time.perf_counter()
         ratio = pm.devicePixelRatio() or 1.0
-        k = self.scale_of_view() * ratio      # the clip's share of the canvas gets its share of the grid
-        bw = max(1.0, self.canvas[0] / self.grid[0] * k)
-        bh = max(1.0, self.canvas[1] / self.grid[1] * k)
-        small = pm.scaled(max(1, round(pm.width() / bw)), max(1, round(pm.height() / bh)),
-                          Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        small.setDevicePixelRatio(1.0)
+        k = self.scale_of_view() * ratio      # canvas pixels -> pixels of the picture on screen
+        if pm.hasAlphaChannel():
+            # a video picture can come with a meaningless alpha channel, which spoils any
+            # further drawing with it: put it on black (the canvas behind it is black too)
+            out = QPixmap(pm.size())
+            out.fill(Qt.GlobalColor.black)
+            flat = QPainter(out)
+            flat.drawPixmap(QRectF(out.rect()), pm, QRectF(0, 0, pm.width(), pm.height()))
+            flat.end()
+        else:
+            out = QPixmap(pm)
+            out.setDevicePixelRatio(1.0)
+        smooth = True
+        if self.fx != "none":
+            ks = k
+            if self.fx in SLOW_STYLES and out.width() > LIVE_STYLE_WIDTH:
+                # a very large preview (full screen on a 4K monitor): these are worked out at
+                # half the size, which keeps a frame within a few milliseconds
+                out = out.scaled(out.width() // 2, out.height() // 2, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                 Qt.TransformationMode.FastTransformation)
+                ks = k / 2
+            out = live_style(out, self.fx, self.amount, self.canvas[0], self.canvas[1], ks)
+        if self.blur > 1e-3:                  # soften: draw it small and large again
+            f = max(1.0, self.blur * 30 * k / 2)
+            out = out.scaled(max(1, round(out.width() / f)), max(1, round(out.height() / f)),
+                             Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        if self.grid[0]:                      # the clip's share of the canvas gets its share of the grid
+            bw = max(1.0, self.canvas[0] / self.grid[0] * k)
+            bh = max(1.0, self.canvas[1] / self.grid[1] * k)
+            out = out.scaled(max(1, round(pm.width() / bw)), max(1, round(pm.height() / bh)),
+                             Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            smooth = False
         painter.save()
         painter.setWorldTransform(QTransform())
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, smooth)
         painter.drawPixmap(QRectF(offset.x(), offset.y(), pm.width() / ratio, pm.height() / ratio),
-                           small, QRectF(small.rect()))
+                           out, QRectF(out.rect()))
         painter.restore()
+        self.last_ms = (time.perf_counter() - began) * 1000
 
 
 class _StillSignals(QObject):
@@ -501,16 +701,18 @@ class Preview(QWidget):
                 nxt = p.segments[i + 1]
                 if nxt.kind != "image" and nxt.clip.path != seg.clip.path and other.path != nxt.clip.path:
                     other.load(nxt.clip.path, nxt.src_time(0))
-        # blur effect (approximate live)
+        # style, blur and pixelate (approximate live)
         cur_item = self.photo if seg.kind == "image" else self.decks[self.cur].item
         eff = cur_item.graphicsEffect()
         grid = pixel_grid(seg.edit.pixels, *self.canvas)
-        if grid[0]:                            # pixelate (it comes after the blur, so it wins)
+        fx = seg.edit.fx if seg.edit.has_fx else "none"
+        if grid[0] or fx != "none":            # one effect draws all three, in the export's order
             if not isinstance(eff, PixelateEffect):
                 eff = PixelateEffect(lambda: self.view.transform().m11())
                 cur_item.setGraphicsEffect(eff)
-            if eff.grid != grid or eff.canvas != tuple(self.canvas):
-                eff.grid, eff.canvas = grid, tuple(self.canvas)
+            want = (grid, tuple(self.canvas), fx, seg.edit.fx_amount, seg.edit.blur)
+            if (eff.grid, eff.canvas, eff.fx, eff.amount, eff.blur) != want:
+                eff.grid, eff.canvas, eff.fx, eff.amount, eff.blur = want
                 eff.update()
         elif seg.edit.blur > 1e-3:
             if not isinstance(eff, QGraphicsBlurEffect):

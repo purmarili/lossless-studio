@@ -278,10 +278,73 @@ assert last.edit.fx == "sketch" and last.edit.has_visual and page.fx_amount.isEn
 page.fx_amount.slider.setValue(80)
 assert abs(last.edit.fx_amount - 0.8) < 1e-6
 win._seek(win.project.starts()[-1] + 0.5)
+live = pv.decks[pv.cur].item.graphicsEffect()          # the style is also drawn while playing
+assert isinstance(live, mw_preview.PixelateEffect) and (live.fx, live.grid) == ("sketch", (0, 0))
+assert abs(live.amount - 0.8) < 1e-6
 pump(lambda: pv.still.isVisible(), 60)                 # the exact picture, made by FFmpeg
 shot("13c_style")
 fx_chip("mirror").click()
 assert last.edit.fx == "mirror" and not page.fx_amount.isEnabled()
+win._seek(win.project.starts()[-1] + 0.2)
+pv.play()
+live = pv.decks[pv.cur].item.graphicsEffect()
+live.last_ms = 0.0
+pump(lambda: pv.is_playing() and not pv.still.isVisible() and live.fx == "mirror" and live.last_ms > 0, 20)
+shot("13d_style_playing")
+assert live.last_ms < 100, f"a live style frame took {live.last_ms:.0f} ms"
+pv.pause()
+
+# the live styles themselves, on a picture with a gradient, colours and fine detail
+from PySide6.QtGui import QColor as _C, QLinearGradient as _G, QPainter as _P, QPixmap as _PM   # noqa: E402
+_src = _PM(640, 360)
+_p = _P(_src)
+_g = _G(0, 0, 640, 0)
+_g.setColorAt(0, _C(200, 40, 40))
+_g.setColorAt(0.5, _C(40, 180, 60))
+_g.setColorAt(1, _C(30, 60, 220))
+_p.fillRect(0, 0, 640, 360, _g)
+_p.fillRect(100, 60, 120, 90, _C(250, 250, 250))
+_p.fillRect(420, 200, 90, 120, _C(10, 10, 10))
+_p.end()
+
+
+def _px(pm, x, y):
+    c = (pm if hasattr(pm, "pixelColor") else pm.toImage()).pixelColor(x, y)
+    return c.red(), c.green(), c.blue()
+
+
+def _differs(a, b):
+    ia, ib = a.toImage(), b.toImage()
+    return sum(abs(u - v) for x in range(8, 632, 16) for y in range(8, 352, 16)
+               for u, v in zip(_px(ia, x, y), _px(ib, x, y))) / (39 * 22 * 3)
+
+
+_live = {fx: mw_preview.live_style(_src, fx, 0.6, 1920, 1080, 640 / 1920)
+         for fx in ("glitch", "vhs", "grain", "poster", "sketch", "negative", "mirror")}
+for fx, pm in _live.items():
+    assert pm.size() == _src.size(), fx
+    assert _differs(pm, _src) > 1.0, f"{fx} looks like the original"
+    pm.save(str(shots / f"13e_live_{fx}.png"))
+assert all(abs(a + b - 255) <= 2 for a, b in zip(_px(_live["negative"], 50, 300), _px(_src, 50, 300)))
+assert all(abs(a - b) <= 2 for x in (20, 160, 300) for a, b in
+           zip(_px(_live["mirror"], x, 100), _px(_live["mirror"], 639 - x, 100)))        # two equal halves
+assert _px(_live["mirror"], 160, 100) == _px(_src, 160, 100)                              # the left half stays
+assert min(_px(_live["sketch"], 320, 20)) > 200 and max(_px(_live["sketch"], 100, 100)) < 120   # black lines on white
+assert _px(_live["glitch"], 96, 100)[0] > _px(_src, 96, 100)[0] + 60                     # red moved to the left
+assert _px(_live["glitch"], 222, 100)[2] > _px(_src, 222, 100)[2] + 100                   # blue moved to the right
+_dark, _bright = _px(_live["vhs"], 300, 180), _px(_live["vhs"], 300, 181)                 # scan lines
+assert abs(sum(_dark) - sum(_bright)) > 30, (_dark, _bright)
+assert len({_px(_live["poster"], x, 300)[0] for x in range(0, 640, 4)}) <= 6              # few colour levels
+assert _differs(mw_preview.live_style(_src, "grain", 0.6, 1920, 1080, 1 / 3), _live["grain"]) > 1.0   # it moves
+assert mw_preview.live_style(_src, "none", 0.5, 1920, 1080, 1 / 3) is _src
+
+# About: version, the author and where the app lives
+about = mw.AboutDialog(win)
+assert about.author.text() == "Made by Jemali Vashakmadze" and "github.com/purmarili/lossless-studio" in about.link.text()
+assert win.about_btn.isVisible()
+about.show()
+shot("13f_about", about)
+about.close()
 page.fx_all.click()
 assert all(x.edit.fx == "mirror" for x in win.project.segments)
 win.undo()
