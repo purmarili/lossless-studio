@@ -19,8 +19,9 @@ Read this first when picking the work up on another computer. The app itself is 
   animated GIFs as clips, the expected size and free storage before an export, and the fix for
   iPhone exports that failed when the phone locked itself (the screen now stays on; an export
   that iOS interrupts starts again when the app is back on screen, see `Exporter.swift`).
-* Version 1.2.0 (2026-12-08; iPhone on TestFlight, **Android held back until Google has approved the
-  pending Play release**, by the owner's decision): pixelate and styles
+* Version 1.1.0 is live on the App Store. Version 1.2.0 (2026-12-08; iPhone build 9 submitted for
+  App Review with automatic release, **Android held back until Google has approved the pending
+  Play release**, by the owner's decision): pixelate and styles
   (`PixelateEffect` / `FxEffect` in `Effects.kt`, `style()` and `pixelate()` in `Compositor.swift`;
   the pixel count becomes a grid in `pixelGrid`, `lib/model.dart`),
   an export quality (`qualityBitrate` in `lib/model.dart`; Android sets the encoder's bit rate,
