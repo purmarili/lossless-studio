@@ -156,12 +156,6 @@ Future<void> showVolumeSheet(EditorScreenState ed, Segment s) => _toolSheet(ed, 
       final maxFade = math.min(5000, s.lengthMs ~/ 2).toDouble();
       return Column(mainAxisSize: MainAxisSize.min, children: [
         _slider(
-            label: 'Volume', value: s.volume, min: 0, max: 2, format: _pct,
-            onChanged: (v) => apply(() {
-                  s.volume = (v * 20).round() / 20;
-                  s.muted = false;
-                })),
-        _slider(
             label: 'Fade in', value: s.audioFadeInMs.toDouble(), min: 0, max: maxFade, format: _secs,
             onChanged: (v) => apply(() => s.audioFadeInMs = (v / 100).round() * 100)),
         _slider(
@@ -287,6 +281,96 @@ Future<void> showEffectsSheet(EditorScreenState ed, Segment s) => _toolSheet(ed,
             label: const Text('Reset'),
           ),
         ),
+      ]);
+    });
+
+/// A look for the whole clip (glitch, VHS, film grain ...) and pixelation.
+Future<void> showStyleSheet(EditorScreenState ed, Segment s) => _toolSheet(ed, 'Style', (set) {
+      void apply(VoidCallback f) {
+        f();
+        set(() {});
+        ed.live();
+      }
+
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (final e in styles.entries)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  key: Key('fx-${e.key}'),
+                  label: Text(e.value),
+                  selected: s.fx == e.key,
+                  onSelected: (_) => apply(() => s.fx = e.key),
+                ),
+              ),
+          ]),
+        ),
+        Row(children: [
+          Expanded(
+            child: stylesWithoutAmount.contains(s.fx)
+                ? const SizedBox(height: 48)
+                : _slider(
+                    label: 'Strength', value: s.fxAmount, min: 0, max: 1, format: _pct,
+                    onChanged: (v) => apply(() => s.fxAmount = (v * 20).round() / 20)),
+          ),
+          TextButton(
+            key: const Key('fxAll'),
+            onPressed: () {
+              for (final o in ed.project.segments) {
+                o
+                  ..fx = s.fx
+                  ..fxAmount = s.fxAmount;
+              }
+              ed.live();
+              ed.toast(s.fx == 'none' ? 'No clip has a style now' : 'All clips: ${styles[s.fx]}');
+            },
+            child: const Text('All clips'),
+          ),
+        ]),
+        _slider(
+            label: 'Volume', value: s.volume, min: 0, max: 2, format: _pct,
+            onChanged: (v) => apply(() {
+                  s.volume = (v * 20).round() / 20;
+                  s.muted = false;
+                })),
+        _slider(
+            label: 'Pixelate', value: s.pixelate.toDouble(), min: 0, max: maxPixelate.toDouble(),
+            format: (v) => v < 1 ? 'Off' : '${v.round()}',
+            onChanged: (v) => apply(() => s.pixelate = v.round() < 2 ? 0 : v.round())),
+        Row(children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final n in [0, ...pixelatePresets])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      key: Key('pixelate$n'),
+                      label: Text(n == 0 ? 'Off' : '$n'),
+                      selected: s.pixelate == n,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => apply(() => s.pixelate = n),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+          TextButton(
+            key: const Key('pixelateAll'),
+            onPressed: () {
+              for (final o in ed.project.segments) {
+                o.pixelate = s.pixelate;
+              }
+              ed.live();
+              ed.toast(s.pixelate == 0 ? 'Pixelate is off for all clips' : 'All clips are pixelated');
+            },
+            child: const Text('All clips'),
+          ),
+        ]),
       ]);
     });
 
@@ -823,6 +907,22 @@ Future<void> showExportSheet(EditorScreenState ed) async {
   var token = 0;
   int? sizeBytes; // estimate of the exported file
   var freeBytes = -1;
+  var quality = p.quality;
+  var customMbps = p.customMbps;
+  final (hevc, sourceBitrate) = exportSource(p);
+  // The iPhone's encoder chooses its own rate; the app can only hold it below a limit. So
+  // there "Automatic" is already the highest quality, and the other choices are limits.
+  final ios = Platform.isIOS;
+  final choices = {
+    for (final e in qualities.entries)
+      if (!(ios && e.key == 'high')) e.key: ios && e.key == 'auto' ? 'Highest' : e.value,
+  };
+  if (!choices.containsKey(quality)) quality = 'auto';
+
+  int rateFor(int w, int h) =>
+      qualityBitrate(quality, customMbps, w, h, hevc: hevc, sourceBitrate: sourceBitrate);
+  // What the engine is told: 0 leaves the choice to it.
+  int engineRate(int w, int h) => quality == 'auto' ? 0 : rateFor(w, h);
 
   Future<void> replan(StateSetter set) async {
     final my = ++token;
@@ -837,7 +937,7 @@ Future<void> showExportSheet(EditorScreenState ed) async {
           await Engine.plan(buildSpec(p, w, h, texts: dummyTexts, original: p.aspect == 'original' && res == 'original'));
       if (my != token) return;
       lossless = mode != 'encode';
-      final size = estimateExportBytes(p, w, h, lossless: lossless);
+      final size = estimateExportBytes(p, w, h, lossless: lossless, bitrate: rateFor(w, h));
       freeBytes = await Engine.freeBytes();
       if (my != token) return;
       sizeBytes = size;
@@ -858,7 +958,7 @@ Future<void> showExportSheet(EditorScreenState ed) async {
     builder: (c) => StatefulBuilder(builder: (c, set) {
       if (planText == null && token == 0) replan(set);
       return SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Export', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
@@ -907,6 +1007,63 @@ Future<void> showExportSheet(EditorScreenState ed) async {
                       Expanded(child: Text(planText!)),
                     ]),
             ),
+            if (planText != null && !lossless) ...[
+              const SizedBox(height: 14),
+              const Text('Quality', style: TextStyle(color: Colors.white70)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                for (final e in choices.entries)
+                  ChoiceChip(
+                    key: Key('quality-${e.key}'),
+                    label: Text(e.value),
+                    selected: quality == e.key,
+                    onSelected: (_) {
+                      quality = e.key;
+                      final (w, h) = p.canvas(res);
+                      if (quality == 'custom' && customMbps <= 0) {
+                        customMbps = (qualityBitrate('auto', 0, w, h, hevc: hevc, sourceBitrate: sourceBitrate) / 1e6).roundToDouble();
+                      }
+                      sizeBytes = estimateExportBytes(p, w, h, lossless: false, bitrate: rateFor(w, h));
+                      set(() {});
+                    },
+                  ),
+              ]),
+              Builder(builder: (_) {
+                final (w, h) = p.canvas(res);
+                String mbps(int bits) => '${(bits / 1e6).toStringAsFixed(bits < 9950000 ? 1 : 0)} Mbps';
+                final best = recommendedMaxBitrate(w, h, hevc: hevc);
+                final top = ios ? best : customMaxBitrate(w, h, hevc: hevc);
+                final limit = 'More than about ${mbps(best)} makes the file bigger without a visible gain'
+                    '${sourceBitrate > 0 && sourceBitrate < best ? ', and more than the original\'s ${mbps(sourceBitrate)} cannot add quality' : ''}.';
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (quality == 'custom')
+                    _slider(
+                        label: ios ? 'At most' : 'Bit rate',
+                        value: customMbps.clamp(1, top / 1e6).toDouble(), min: 1, max: math.max(2, (top / 1e6).roundToDouble()),
+                        format: (v) => '${v.round()} Mbps',
+                        onChanged: (v) {
+                          customMbps = v.roundToDouble();
+                          sizeBytes = estimateExportBytes(p, w, h, lossless: false, bitrate: rateFor(w, h));
+                          set(() {});
+                        }),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      switch (quality) {
+                        'custom' => ios ? 'The iPhone keeps the video at or below this. $limit' : limit,
+                        'auto' => ios
+                            ? 'The best the iPhone can make. The size below is an estimate.'
+                            : 'About ${mbps(rateFor(w, h))}: follows the original, up to the recommended limit of ${mbps(best)}.',
+                        'high' => '${mbps(rateFor(w, h))}, the recommended upper limit. $limit',
+                        _ => '${ios ? 'At most ' : ''}${mbps(rateFor(w, h))}. Recommended upper limit: ${mbps(best)}.',
+                      },
+                      key: const Key('qualityNote'),
+                      style: const TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                  ),
+                ]);
+              }),
+            ],
             const SizedBox(height: 8),
             Text('${formatTime(p.durationMs)} · saved to ${Platform.isIOS ? 'Photos' : 'your gallery in Movies/Lossless Studio'}',
                 style: const TextStyle(color: Colors.white54, fontSize: 12)),
@@ -950,14 +1107,18 @@ Future<void> showExportSheet(EditorScreenState ed) async {
     }),
   );
   if (go != true || !ed.mounted) return;
-  if (res != p.resolution) {
-    p.resolution = res;
+  if (res != p.resolution || quality != p.quality || customMbps != p.customMbps) {
+    p
+      ..resolution = res
+      ..quality = quality
+      ..customMbps = customMbps;
     ed.commit(preview: false);
   }
   final (w, h) = p.canvas(res);
   final dir = await Store.tempDir('texts');
   final texts = [for (final t in p.texts) await renderTextPng(t, w, dir)];
-  final spec = buildSpec(p, w, h, texts: texts, original: p.aspect == 'original' && res == 'original');
+  final spec = buildSpec(p, w, h,
+      texts: texts, original: p.aspect == 'original' && res == 'original', bitrate: engineRate(w, h));
   final now = DateTime.now();
   String two(int v) => v.toString().padLeft(2, '0');
   final safe = p.name.replaceAll(RegExp(r'[^\w\- ]+'), '').trim().replaceAll(' ', '_');

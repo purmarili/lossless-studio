@@ -93,6 +93,12 @@ final class Exporter {
       s.audioTimePitchAlgorithm = .spectral
       s.outputFileType = s.supportedFileTypes.contains(.mp4) ? .mp4 : .mov
       s.shouldOptimizeForNetworkUse = true
+      if spec.bitrate > 0 {
+        // The preset chooses the bit rate itself; a size limit is the way to hold it down
+        // (quality "Smaller file", "Balanced" or a custom limit in the export sheet).
+        let seconds = Double(spec.durationMs) / 1000
+        s.fileLengthLimit = max(200_000, Int64(Double(spec.bitrate + 192_000) / 8 * seconds))
+      }
       run(s, how: "encoded", fallback: false)
     } catch {
       fail(error.localizedDescription)

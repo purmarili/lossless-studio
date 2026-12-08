@@ -14,14 +14,15 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFram
                                QListWidgetItem, QMainWindow, QMenu, QProgressBar, QPushButton, QScrollArea,
                                QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, captions, compat, merger, projectio, reframe, render
+from .. import APP_NAME, captions, compat, merger, projectio, reframe, render, upscale
 from ..ffmpeg_tools import FFmpegNotFound, ffmpeg_path, ffprobe_path
 from ..media import (AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, Clip, codec_label, fmt_duration,
                      fmt_size, probe, probe_audio, scan_folder, sort_chronologically)
-from ..project import (PRESETS, STILL_LENGTH, AudioItem, OverlayItem, Project, Segment, TextItem)
+from ..project import (DEFAULT_QUALITY, PRESETS, QUALITIES, STILL_LENGTH, AudioItem, OverlayItem, Project,
+                       Segment, TextItem, orientation_outliers)
 from . import theme
 from .clip_list import ID_ROLE, BinDelegate, BinList
-from .dialogs import FrameRateDialog, InfoDialog, ask, inform
+from .dialogs import FrameRateDialog, InfoDialog, ask, ask_export, ask_upscale, inform
 from .inspector import Inspector
 from .mediaimport import load_photo
 from .preview import Preview, fmt_time
@@ -373,6 +374,8 @@ class MainWindow(QMainWindow):
         self.inspector = Inspector()
         self.inspector.changed.connect(self._on_inspector_changed)
         self.inspector.transition_to_all.connect(self.transition_to_all)
+        self.inspector.pixelate_to_all.connect(self.pixelate_to_all)
+        self.inspector.fx_to_all.connect(self.fx_to_all)
         self.inspector.text_style_to_all.connect(self.text_style_to_all)
         il.addWidget(self.inspector)
         top.addWidget(insp)
@@ -426,6 +429,8 @@ class MainWindow(QMainWindow):
         tool("⧉ Duplicate", "Duplicate the selected item", self.duplicate_selected)
         tool("❄ Freeze", "Insert a freeze frame at the playhead (F)", self.freeze_here)
         tool("ⓘ Info", "Size, resolution, length and more of the selected item (Alt+Enter)", self.info_button)
+        self.upscale_btn = tool("✨ AI upscale", "Make the selected clip larger and sharper with AI "
+                                "(for example 1080p to 4K). Slow; needs a graphics card.", self.upscale_selected)
         bar.addSpacing(14)
         tool("T  Text", "Add a text at the playhead (T)", self.add_text)
         tool("♪ Music", "Add music or a sound", self.add_music)
@@ -436,6 +441,30 @@ class MainWindow(QMainWindow):
         tool("+", "Zoom in (Ctrl+wheel)", lambda: self.timeline.zoom(1.3))
         tool("Fit", "Show the whole video", lambda: self.timeline.zoom_fit())
         tl.addLayout(bar)
+        # one line about clips that are shown the other way round than the rest
+        self.orient_bar = QFrame()
+        self.orient_bar.setObjectName("panel")
+        ob = QHBoxLayout(self.orient_bar)
+        ob.setContentsMargins(10, 4, 6, 4)
+        ob.setSpacing(6)
+        self.orient_label = QLabel("")
+        self.orient_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.orient_label.setWordWrap(True)
+        ob.addWidget(self.orient_label, 1)
+        for text, tip, fn in (("Show next", "Select these clips one after another", self.orient_show_next),
+                              ("⟲ Rotate left", "Turn all of them a quarter to the left", lambda: self.orient_rotate(-90)),
+                              ("⟳ Rotate right", "Turn all of them a quarter to the right", lambda: self.orient_rotate(90)),
+                              ("✕", "Hide this note", self.orient_dismiss)):
+            b = QPushButton(text)
+            b.setObjectName("ghost")
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            ob.addWidget(b)
+        self.orient_bar.hide()
+        self._orient_ids: list[str] = []
+        self._orient_warned: set[str] = set()
+        self._orient_pos = -1
+        tl.addWidget(self.orient_bar)
         self.timeline = Timeline(lambda cid: self.thumbs.get(cid), lambda cid: self.strips.get(cid),
                                  lambda p: self.waves.get(p))
         self.timeline.playhead_changed.connect(self._on_scrub)
@@ -446,6 +475,7 @@ class MainWindow(QMainWindow):
         self.timeline.request_delete.connect(self.delete_selected)
         self.timeline.request_duplicate.connect(self.duplicate_selected)
         self.timeline.request_info.connect(self.show_info)
+        self.timeline.request_upscale.connect(self.upscale_selected)
         self.timeline.media_dropped.connect(self._on_media_dropped)
         tscroll = QScrollArea()
         tscroll.setWidgetResizable(True)
@@ -530,6 +560,8 @@ class MainWindow(QMainWindow):
         self.report = compat.CompatReport([])
         self.project_path = None
         self.dirty = False
+        self._orient_warned.clear()
+        self.orient_dismiss()
 
     def load_folder(self, folder: Path):
         self._reset_state()
@@ -573,6 +605,7 @@ class MainWindow(QMainWindow):
             self.project = Project([Segment(c) for c in ordered if not c.is_360])
             self._show_editor()
             self._reset_history()
+            self._check_orientation()
             n360 = sum(1 for c in ordered if c.is_360)
             if n360:
                 self.preview.message.setText(f"{n360} 360° video{'s' if n360 != 1 else ''} in the media panel — "
@@ -779,6 +812,55 @@ class MainWindow(QMainWindow):
         if len(self.project.segments) == len(segs):
             QTimer.singleShot(30, self.timeline.zoom_fit)
         self.preview.message.setText(f"Added {len(segs)} clip{'s' if len(segs) != 1 else ''} to the timeline")
+        self._check_orientation()
+
+    # ---- clips that are shown the other way round than the rest ----
+    def _check_orientation(self):
+        """After adding files: say once which clips may need rotating. Uses only what is
+        already known about the files, so it costs nothing even for hundreds of clips."""
+        word, segs, total = orientation_outliers(self.project.segments)
+        ids = [s.id for s in segs]
+        if not ids or not (set(ids) - self._orient_warned):
+            return
+        self._orient_warned |= set(ids)
+        self._orient_ids, self._orient_pos = ids, -1
+        names = list(dict.fromkeys(s.clip.name for s in segs))
+        shown = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+        other = "portrait" if word == "landscape" else "landscape"
+        k = len(ids)
+        self.orient_label.setText(f"⚠  {k} of {total} clips {'is' if k == 1 else 'are'} {word} while the rest are "
+                                  f"{other}: {shown}. {'It' if k == 1 else 'They'} may need rotating.")
+        self.orient_bar.show()
+
+    def _orient_segments(self) -> list[Segment]:
+        return [s for s in self.project.segments if s.id in set(self._orient_ids)]
+
+    def orient_show_next(self):
+        segs = self._orient_segments()
+        if not segs:
+            return self.orient_dismiss()
+        self._orient_pos = (self._orient_pos + 1) % len(segs)
+        seg = segs[self._orient_pos]
+        self._select("segment", seg.id)
+        self._seek(self.project.starts()[self.project.segments.index(seg)])
+
+    def orient_rotate(self, degrees: int):
+        """Turn all the clips of the note at once (one undo step)."""
+        segs = self._orient_segments()
+        if not segs or self._busy():
+            return
+        for s in segs:
+            s.edit.rotate = (s.edit.rotate + degrees) % 360
+        self._edited("rotate.all")
+        if self.sel[0] == "segment":
+            self.inspector.show_for("segment", self._find(*self.sel), self.project)
+        n = len(segs)
+        self.orient_label.setText(f"Rotated {n} clip{'s' if n != 1 else ''} {'left' if degrees < 0 else 'right'}. "
+                                  "Undo with Ctrl+Z, or rotate again.")
+
+    def orient_dismiss(self):
+        self._orient_ids = []
+        self.orient_bar.hide()
 
     def _convert_360(self, clips: list[Clip], then=None):
         """Ask for a view per 360° clip, convert them in the background, then
@@ -958,6 +1040,57 @@ class MainWindow(QMainWindow):
         return next((x for x in coll if x.id == id_), None)
 
     # ------------------------------------------------------------ file info
+    def upscale_selected(self, seg_id: str = ""):
+        """AI upscale of the selected (or given) video clip: a new, larger file replaces it
+        on the timeline; the original file stays as it is."""
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QToolTip
+        seg = self._find("segment", seg_id) if seg_id else \
+            (self._find("segment", self.sel[1]) if self.sel[0] == "segment" else None)
+        if seg is None or seg.kind != "video" or seg.clip.error or seg.clip.v is None:
+            QToolTip.showText(QCursor.pos(), "Select a video clip on the timeline first.", self)
+            return
+        if self._busy():
+            return
+        if not upscale.available():
+            inform(self, "AI upscaling is not installed",
+                   "The 'realesrgan' folder that belongs next to the app is missing. Download Lossless "
+                   "Studio again and unzip all of it.")
+            return
+        self.preview.pause()
+        a, b = seg.src_in, seg.src_out
+        choice = ask_upscale(self, seg.clip, a, b)
+        if choice is None:
+            return
+        factor, model, out = choice
+        clip, sid = seg.clip, seg.id
+
+        def job(cb, cancel):
+            return upscale.upscale(clip, a, b, factor, model, out, cb, cancel)
+
+        def done(path):
+            nc = probe(path)
+            target = self._find("segment", sid)
+            if nc.error or target is None:
+                inform(self, "AI upscale", f"The new file was written, but could not be put on the "
+                                           f"timeline:\n{path}")
+                return
+            self.clips[nc.id] = nc
+            if nc.id not in self.library:
+                pos = self.library.index(clip.id) + 1 if clip.id in self.library else len(self.library)
+                self.library.insert(pos, nc.id)
+            self._request_media_art(nc)
+            self._fill_bin()
+            target.clip = nc                              # the new file is exactly the part that was used
+            target.edit.start, target.edit.end = 0.0, 0.0
+            self._edited("upscale")
+            self.timeline.set_project(self.project)
+            self.preview.set_project(self.project)
+            self._select("segment", sid)
+            self.preview.message.setText(f"Upscaled {factor}×: {nc.v.width} × {nc.v.height}, saved as {nc.path.name}")
+
+        self._run_job(job, done, "AI upscaling")
+
     def show_clip_info(self, clip, extra=None):
         """Dialog with the properties of a file; *extra* rows describe its use on the timeline."""
         if clip is None:
@@ -1094,7 +1227,7 @@ class MainWindow(QMainWindow):
     def _discrete(key: str) -> bool:
         """Actions that always get their own undo step (sliders and typing are merged)."""
         return (key.split(".")[0] in ("add", "delete", "split", "freeze", "duplicate", "order", "captions",
-                                      "remove") or key.endswith((".trim", ".move", ".all")) or key == "trim.here")
+                                      "remove", "upscale") or key.endswith((".trim", ".move", ".all")) or key == "trim.here")
 
     def _edited(self, key: str):
         now = time.monotonic()
@@ -1149,6 +1282,8 @@ class MainWindow(QMainWindow):
         self._update_summary()
         self._update_buttons()
         self.list.viewport().update()
+        if self._orient_ids and not self._orient_segments():
+            self.orient_dismiss()
 
     def _apply_canvas(self):
         if not self.project.segments:
@@ -1321,6 +1456,30 @@ class MainWindow(QMainWindow):
         for s in self.project.segments[:-1]:
             s.edit.transition, s.edit.transition_dur = seg.edit.transition, seg.edit.transition_dur
         self._edited("transition.all")
+
+    def fx_to_all(self):
+        """Every clip and photo gets the selected clip's style and amount (one undo step)."""
+        from ..project import FX
+        seg = self._find("segment", self.sel[1]) if self.sel[0] == "segment" else None
+        if seg is None:
+            return
+        for s in self.project.segments:
+            s.edit.fx, s.edit.fx_amount = seg.edit.fx, seg.edit.fx_amount
+        self._edited("fx.all")
+        self.preview.message.setText(f"Style “{FX.get(seg.edit.fx, 'Original')}” on all "
+                                     f"{len(self.project.segments)} clips")
+
+    def pixelate_to_all(self):
+        """Every clip and photo gets the selected clip's pixelate size (one undo step)."""
+        seg = self._find("segment", self.sel[1]) if self.sel[0] == "segment" else None
+        if seg is None:
+            return
+        for s in self.project.segments:
+            s.edit.pixelate = seg.edit.pixelate
+        self._edited("pixelate.all")
+        n = len(self.project.segments)
+        self.preview.message.setText(f"Pixelate {'off' if not seg.edit.pixelate else seg.edit.pixelate} "
+                                     f"on all {n} clips")
 
     def text_style_to_all(self):
         src = self._find("text", self.sel[1])
@@ -1710,7 +1869,7 @@ class MainWindow(QMainWindow):
                 secs = sum(s.length for s in edited)
                 lines.append(f"• {len(edited)} edited clip{'s' if len(edited) != 1 else ''}, photo"
                              f"{'s' if len(edited) != 1 else ''} or freeze frame{'s' if len(edited) != 1 else ''} "
-                             f"({fmt_duration(secs)}) rendered at very high quality")
+                             f"({fmt_duration(secs)}) re-encoded at the quality chosen below")
             if project.texts or project.overlays:
                 lines.append("• Seconds covered by text or picture-in-picture are rendered; the rest stays copied")
         else:
@@ -1718,13 +1877,37 @@ class MainWindow(QMainWindow):
         if trans:
             lines.append(f"• {trans} transition{'s' if trans != 1 else ''} rendered")
         lines.append("• Sound copied unchanged" if tgt.audio_copy else "• Sound mixed and encoded to AAC")
-        estimate = render.estimate_size(project, tgt)
         text = (f"{self._target_summary(tgt)}\n\n" + "\n".join(lines)
-                + ("\n\n" + "\n".join(tgt.notes) if tgt.notes else "")
-                + "\n\n" + self._space_text(estimate, self.folder or segs[0].clip.folder))
-        if ask(self, "Export edited video", text,
-               [("cancel", "Cancel", "normal"), ("go", "Choose file and export…", "primary")]) != "go":
+                + ("\n\n" + "\n".join(tgt.notes) if tgt.notes else ""))
+        # Quality of the re-encoded parts: remembered from the last export
+        quality = str(self.settings.value("export_quality", DEFAULT_QUALITY))
+        quality = quality if quality in QUALITIES else DEFAULT_QUALITY
+        try:
+            mbps = float(self.settings.value("export_mbps", 0) or 0)
+        except (TypeError, ValueError):
+            mbps = 0.0
+        applies = render.encodes_picture(project, tgt)
+        fps = render.export_fps(project, tgt)
+        limit = render.recommended_max_bitrate(tgt, fps) / 1e6
+        folder = self.folder or segs[0].clip.folder
+
+        def size_text(q, m, project=project, tgt=tgt, folder=folder):
+            render.set_quality(tgt, q, m)
+            return self._space_text(render.estimate_size(project, tgt), folder)
+
+        choice = ask_export(self, text, quality, mbps or round(render.encode_bitrate(tgt, fps) / 1e6, 1), limit,
+                            render.source_bitrate(project, tgt) / 1e6,
+                            f"{tgt.width}×{tgt.height} {codec_label(tgt.codec)} at {fps:.3g} fps",
+                            applies, applies and tgt.allow_copy, size_text)
+        if choice is None:
             return
+        quality, mbps = choice
+        if applies:
+            self.settings.setValue("export_quality", quality)
+            if quality == "custom":
+                self.settings.setValue("export_mbps", mbps)
+        render.set_quality(tgt, quality, mbps)
+        estimate = render.estimate_size(project, tgt)
         clips = [s.clip for s in project.segments]
         out = self._ask_output(clips, lossless=tgt.audio_copy, default_ext=tgt.ext, export=True)
         if out is None:

@@ -22,6 +22,7 @@ change are re-encoded.
 from __future__ import annotations
 
 import json
+import math
 import tempfile
 import threading
 from bisect import bisect_left
@@ -36,7 +37,7 @@ from .merger import (COMMON_TIMESCALE, COPY_WEIGHT, ENCODE_WEIGHT, MUXERS, Cance
                      MergeResult, ProgressFn, _concat_list, _embed_args, _finish, _inverse_rotation, _known,
                      _parts_dir, _remove_quietly, _Stages, _temp_output, audio_container,
                      needs_header_embedding, rewrap_audio_args, rewrap_video_args, stream_timebase)
-from .project import CANVASES, PRESETS, Project, Segment
+from .project import CANVASES, FX, PRESETS, QUALITIES, Project, Segment, pixel_block
 
 HDR_TRANSFERS = {"arib-std-b67", "smpte2084"}
 UNDECODABLE_AUDIO = {"apple_apac"}   # FFmpeg can copy Apple spatial audio but not decode it
@@ -74,6 +75,8 @@ class Target:
     cover: bool = False          # custom canvas: crop clips to fill it
     background: str = "black"    # what fills bars: black | blur
     interlaced: str = ""         # field order kept for copied interlaced footage ("tt"/"bb"), else ""
+    bitrate: int = 0             # video bits per second of re-encoded parts; 0 = by quality (crf)
+    preset_crf: int = -1         # crf of the export format, before the Quality choice
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -561,6 +564,36 @@ def _fade_layer(g: _Graph, base: str, ctx: _Ctx, o: ChainOpts, rate: str) -> str
     return base
 
 
+def style_filters(fx: str, amount: float, W: int, H: int) -> list[str]:
+    """FFmpeg filters of a style for a picture of W x H (all but "mirror", which needs two
+    branches and is built in seg_chain)."""
+    a = min(1.0, max(0.0, amount))
+    if fx == "glitch":                       # red to the left, blue to the right
+        d = max(1, round(a * 0.02 * W))
+        return [f"rgbashift=rh={-d}:bh={d}:edge=smear"]
+    if fx == "vhs":                          # colour fringes, paler, scan lines, light noise
+        d = max(1, round(0.003 * W))
+        period = max(2, 2 * round(2 * min(W, H) / 1080))
+        half = period // 2
+        # the grid is wider than the picture, so only its horizontal lines are seen
+        return ["hue=s=0.8", f"rgbashift=rh={-d}:bh={d}:edge=smear",
+                f"drawgrid=x={-2 * half}:y={half - period}:w=iw+{4 * half}:h={period}:t={half}:"
+                f"c=black@{0.15 + 0.3 * a:.3f}",
+                "noise=alls=8:allf=t"]
+    if fx == "grain":
+        n = round(a * 45)
+        return [f"noise=alls={n}:allf=t"] if n else []
+    if fx == "poster":                       # few levels per colour
+        n = round(8 - 5 * a)
+        e = f"clip(floor(val*{n}/(maxval+1))*maxval/{n - 1},0,maxval)"
+        return [f"lutrgb=r='{e}':g='{e}':b='{e}'"]
+    if fx == "sketch":                       # black lines on white
+        return [f"sobel=planes=1:scale={1 + 4 * a:.3f}", "hue=s=0", "lutyuv=y=negval"]
+    if fx == "negative":
+        return ["lutyuv=y=negval:u=negval:v=negval"]
+    return []
+
+
 def seg_chain(g: _Graph, seg: Segment, ctx: _Ctx, a_src: float, b_src: float, o: ChainOpts,
               stabilize: bool = True) -> str:
     """Add the inputs/filters producing segment *seg*'s picture for source range
@@ -651,8 +684,22 @@ def seg_chain(g: _Graph, seg: Segment, ctx: _Ctx, a_src: float, b_src: float, o:
         f.append(col)
     if e.sharpen > 1e-3:
         f.append(f"cas=strength={min(1.0, e.sharpen):.3f}")
+    if e.fx == "mirror":                     # the left half again on the right, mirrored
+        half = _even(W / 2)
+        cur = g.add(f"[{fit_label}]" if fit_label else f"[{k}:v]", f + ["split"], g.label("mr"))
+        g.chains[-1] = g.chains[-1].replace(f"[{cur}]", f"[{cur}a][{cur}b]")
+        right = g.add(f"[{cur}b]", ["hflip", f"crop={W - half}:{H}:{half}:0"])
+        fit_label = g.add(f"[{cur}a][{right}]", [f"overlay={half}:0:format={t.overlay_fmt}"])
+        f = []
+    elif e.fx in FX:
+        f += style_filters(e.fx, e.fx_amount, W, H)
     if e.blur > 1e-3:
         f.append(f"gblur=sigma={e.blur * 18 * W / 1920:.2f}")
+    block = pixel_block(e.pixelate, W, H)
+    if block:
+        # every square gets the average of what it covers, then exactly the old size again
+        f.append(f"scale={max(1, math.ceil(W / block))}:{max(1, math.ceil(H / block))}:flags=area")
+        f.append(f"scale={W}:{H}:flags=neighbor")
     src = f"[{fit_label}]" if fit_label else f"[{k}:v]"
     out = g.add(src, f + [f"format={t.pix_fmt}"] if not o.preview else f)
     if e.vignette > 1e-3:
@@ -770,10 +817,10 @@ def _encoder_args(target: Target) -> list[str]:
         if rng:
             xp.append("range=" + ("full" if rng in ("pc", "jpeg") else "limited"))
         # no forced profile: x265/x264 pick it from the pixel format (4:2:0 / 4:2:2 / 4:4:4)
-        args += ["-c:v", "libx265", "-preset", target.speed_preset, "-crf", str(target.crf),
+        args += ["-c:v", "libx265", "-preset", target.speed_preset, *_rate_args(target),
                  "-x265-params", ":".join(xp)]
     else:
-        args += ["-c:v", "libx264", "-preset", target.speed_preset, "-crf", str(target.crf)]
+        args += ["-c:v", "libx264", "-preset", target.speed_preset, *_rate_args(target)]
         if target.interlaced:
             # re-encoded bits of interlaced camcorder footage stay interlaced, so
             # they match the stream-copied rest (1080i AVCHD, DV-style files)
@@ -783,6 +830,15 @@ def _encoder_args(target: Target) -> list[str]:
         if val:
             args += [opt, val]
     return args
+
+
+def _rate_args(target: Target) -> list[str]:
+    """How much data the encoder may use: a quality number, or a bit rate when one is set."""
+    if not target.bitrate:
+        return ["-crf", str(target.crf)]
+    # an average rate; short peaks may use half as much again
+    return ["-b:v", str(target.bitrate), "-maxrate", str(target.bitrate * 3 // 2),
+            "-bufsize", str(target.bitrate * 2)]
 
 
 def _part_mux(dst: Path) -> list[str]:
@@ -832,14 +888,69 @@ def _needs_encode(seg: Segment, target: Target) -> bool:
             or seg.edit.has_visual)
 
 
+# Above this quality number nobody sees a difference to the original any more: more data
+# only makes the file bigger. The recommended upper limit for a bit rate follows from it.
+TRANSPARENT_CRF = 15
+MIN_BITRATE, MAX_BITRATE = 200_000, 400_000_000
+
+
+def set_quality(target: Target, quality: str, mbps: float = 0.0) -> Target:
+    """Apply the export dialog's Quality choice to *target* (made by make_target, i.e. at
+    "high"). "custom" encodes at *mbps* megabits per second instead of by quality."""
+    if target.preset_crf < 0:
+        target.preset_crf = target.crf
+    target.crf, target.bitrate = target.preset_crf, 0
+    if quality == "custom" and mbps > 0:
+        target.bitrate = int(min(MAX_BITRATE, max(MIN_BITRATE, mbps * 1e6)))
+    elif quality in QUALITIES:
+        target.crf = min(34, target.preset_crf + QUALITIES[quality][1])
+    return target
+
+
+def recommended_max_bitrate(target: Target, fps: float) -> float:
+    """Bits per second above which a re-encoded part of *target* only gets bigger."""
+    return _crf_bitrate(target, fps, TRANSPARENT_CRF)
+
+
+def export_fps(project: Project, target: Target) -> float:
+    """The (highest) frame rate of the parts that are re-encoded."""
+    if target.fps:
+        return float(target.fps)
+    segs = [s for s in project.segments if _needs_encode(s, target)] or project.segments
+    return float(_fps_for(target, *segs))
+
+
+def source_bitrate(project: Project, target: Target) -> float:
+    """Bits per second of the best original among the clips that are re-encoded (0 = unknown).
+    More than this cannot add quality: what the camera left out is gone."""
+    rates = [s.clip.size * 8 / s.clip.duration for s in project.segments
+             if s.kind == "video" and s.clip.duration > 0 and s.clip.size > 0 and _needs_encode(s, target)]
+    return max(rates, default=0.0)
+
+
+def encodes_picture(project: Project, target: Target) -> bool:
+    """False when the whole picture is copied: quality settings then change nothing."""
+    segs = project.segments
+    return (any(_needs_encode(s, target) or s.trimmed for s in segs)
+            or any(project.transition_after(i) > 0 for i in range(len(segs)))
+            or any(t.active for t in project.texts) or bool(project.overlays)
+            or project.fade_in or project.fade_out or any(s.edit.fade_in > 0 or s.edit.fade_out > 0 for s in segs))
+
+
 def encode_bitrate(target: Target, fps: float) -> float:
     """Rough video bit rate (bits per second) of a part re-encoded for *target*.
 
     Constant-quality encoding has no fixed rate: it depends on the picture. This is a typical
     figure for camera footage, good for "about 1.2 GB", not for exact numbers."""
+    if target.bitrate:
+        return float(target.bitrate)
+    return _crf_bitrate(target, fps, target.crf)
+
+
+def _crf_bitrate(target: Target, fps: float, crf: float) -> float:
     fps = fps or 30.0
     pixels = max(1, target.width * target.height)
-    bpp = 0.10 * 2 ** ((23 - target.crf) / 6)         # x264 at crf 23: about 0.1 bit per pixel
+    bpp = 0.10 * 2 ** ((23 - crf) / 6)                # x264 at crf 23: about 0.1 bit per pixel
     if target.codec == "hevc":
         bpp *= 0.85                                   # x265 at the same crf number is a little smaller
     if target.ten_bit:

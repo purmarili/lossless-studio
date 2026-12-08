@@ -182,11 +182,98 @@ final class LSCompositor: NSObject, AVVideoCompositing {
         "inputFalloff": 0.6,
       ])?.outputImage ?? out
     }
+    if s.fx != "none" { out = style(out.cropped(to: frame), s.fx, max(0, min(1, s.fxAmount)), size, t) }
     if s.blur > 0 {
       out = (CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: out.clampedToExtent(), kCIInputRadiusKey: 1 + 24 * s.blur])?
         .outputImage ?? out)
     }
+    if s.pixelate > 0 {
+      // Last, so the blocks stay sharp. Counted from the top left corner (y is up in Core Image).
+      let block = max(2, s.pixelate * Double(min(size.width, size.height)) / 1080)
+      out = CIFilter(name: "CIPixellate", parameters: [
+        kCIInputImageKey: out.cropped(to: frame).clampedToExtent(),
+        kCIInputCenterKey: CIVector(x: 0, y: size.height),
+        kCIInputScaleKey: block,
+      ])?.outputImage ?? out
+    }
     return out.cropped(to: frame)
+  }
+
+  /// A clip's style (the same looks as FxEffect in the Android engine). [img] fills the frame.
+  static func style(_ img: CIImage, _ fx: String, _ a: Double, _ size: CGSize, _ t: Double) -> CIImage {
+    let frame = CGRect(origin: .zero, size: size)
+    let w = Double(size.width), h = Double(size.height), short = min(w, h)
+    func filter(_ name: String, _ input: CIImage, _ params: [String: Any] = [:]) -> CIImage {
+      var p = params
+      p[kCIInputImageKey] = input
+      return CIFilter(name: name, parameters: p)?.outputImage ?? input
+    }
+    /// Red moved left and blue moved right by [d] pixels.
+    func split(_ src: CIImage, _ d: Double) -> CIImage {
+      func channel(_ dx: Double, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CIImage {
+        filter("CIColorMatrix", src.clampedToExtent().transformed(by: CGAffineTransform(translationX: dx, y: 0)).cropped(to: frame), [
+          "inputRVector": CIVector(x: r, y: 0, z: 0, w: 0),
+          "inputGVector": CIVector(x: 0, y: g, z: 0, w: 0),
+          "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0),
+        ])
+      }
+      let red = channel(-d, 1, 0, 0), green = channel(0, 0, 1, 0), blue = channel(d, 0, 0, 1)
+      let rg = filter("CIMaximumCompositing", red, [kCIInputBackgroundImageKey: green])
+      return filter("CIMaximumCompositing", blue, [kCIInputBackgroundImageKey: rg]).cropped(to: frame)
+    }
+    /// Grey noise that changes every frame, mixed in with weight [k]; grains of [cell] pixels.
+    func grain(_ src: CIImage, _ k: Double, _ cell: Double) -> CIImage {
+      guard let random = CIFilter(name: "CIRandomGenerator")?.outputImage else { return src }
+      let jump = CGAffineTransform(translationX: -CGFloat(Int(t * 7.919) % 997), y: -CGFloat(Int(t * 3.571) % 991))
+      let noise = filter("CIColorMatrix", random.transformed(by: jump).transformed(by: CGAffineTransform(scaleX: cell, y: cell)), [
+        "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+        "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+        "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+        "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+        "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: k),
+      ]).cropped(to: frame)
+      return noise.composited(over: src).cropped(to: frame)
+    }
+    switch fx {
+    case "glitch":
+      return split(img, max(1, (a * 0.02 * w).rounded()))
+    case "vhs":
+      var out = split(img, max(1, (0.003 * w).rounded()))
+      out = filter("CIColorControls", out, [kCIInputSaturationKey: 0.8])
+      // Scan lines, counted from the top: the first half of every period is darker.
+      let period = max(2, 2 * (2 * short / 1080).rounded())
+      let dark = 1 - (0.15 + 0.3 * a)
+      if let stripes = CIFilter(name: "CIStripesGenerator", parameters: [
+        kCIInputCenterKey: CIVector(x: 0, y: 0),
+        "inputColor0": CIColor(red: dark, green: dark, blue: dark),
+        "inputColor1": CIColor(red: 1, green: 1, blue: 1),
+        kCIInputWidthKey: period / 2, kCIInputSharpnessKey: 1,
+      ])?.outputImage {
+        // The generator draws upright stripes from x = 0: turned, they run down from the top edge.
+        let lines = stripes.transformed(by: CGAffineTransform(rotationAngle: -.pi / 2))
+          .transformed(by: CGAffineTransform(translationX: 0, y: h)).cropped(to: frame)
+        out = filter("CIMultiplyCompositing", lines, [kCIInputBackgroundImageKey: out]).cropped(to: frame)
+      }
+      return grain(out, 0.06, 2)
+    case "grain":
+      return grain(img, a * 0.35, max(1, short / 720))
+    case "poster":
+      return filter("CIColorPosterize", img, ["inputLevels": (8 - 5 * a).rounded()]).cropped(to: frame)
+    case "sketch":
+      let grey = filter("CIColorControls", img, [kCIInputSaturationKey: 0])
+      let edges = filter("CIEdges", grey.clampedToExtent(), [kCIInputIntensityKey: 2 + 8 * a]).cropped(to: frame)
+      // Edges come out without full opacity in places: put them on black before inverting.
+      let solid = edges.composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: frame))
+      return filter("CIColorInvert", solid).cropped(to: frame)
+    case "negative":
+      return filter("CIColorInvert", img).cropped(to: frame)
+    case "mirror":
+      let left = img.cropped(to: CGRect(x: 0, y: 0, width: size.width / 2, height: size.height))
+      let flipped = left.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: size.width, ty: 0))
+      return flipped.composited(over: img).cropped(to: frame)
+    default:
+      return img
+    }
   }
 
   /// A transition's effect on the top layer: (moved / scaled picture, opacity).

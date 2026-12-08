@@ -109,6 +109,24 @@ const lookNames = <String, String>{
   'bw': 'B&W', 'noir': 'Noir', 'fade': 'Faded', 'punch': 'Punch',
 };
 
+/// Styles: one per clip, drawn by the engines (FxEffect in Effects.kt, Compositor.swift).
+const styles = <String, String>{
+  'none': 'Original', 'glitch': 'Glitch', 'vhs': 'VHS', 'grain': 'Film grain', 'poster': 'Poster',
+  'sketch': 'Sketch', 'negative': 'Negative', 'mirror': 'Mirror',
+};
+
+/// Styles that have no strength to set.
+const stylesWithoutAmount = {'none', 'negative', 'mirror'};
+
+/// Pixelate: the picture is drawn in square blocks. The number is the block size in pixels of
+/// a 1080p picture, so a clip looks the same at every export size (see [pixelBlock]).
+const maxPixelate = 64;
+const pixelatePresets = [4, 6, 8, 12, 16, 24, 32];
+
+/// The real block size in pixels for a [w] x [h] picture (the engines use the same rule).
+double pixelBlock(int pixelate, int w, int h) =>
+    pixelate <= 0 ? 0 : math.max(2.0, pixelate * math.min(w, h) / 1080);
+
 /// Clip speeds. Above [timelapseSpeed] a clip is a time-lapse: its own sound is left out (it would
 /// only be noise), and music and voice-overs keep their normal speed over the shortened picture.
 const minSpeed = 0.25, maxSpeed = 200.0, timelapseSpeed = 8.0;
@@ -128,6 +146,9 @@ class Segment {
   bool flip = false;
   bool fill = false; // crop to fill the frame instead of bars
   double blur = 0, sharpen = 0, vignette = 0; // 0..1
+  int pixelate = 0; // block size (see pixelBlock), 0 = off
+  String fx = 'none'; // style, see [styles]
+  double fxAmount = 0.5; // 0..1, how strong the style is
   double denoise = 0; // speech noise reduction 0..1
   Map<String, dynamic>? stab; // shake correction from Engine.stabilize ({zoom, t, x, y})
   View360? view360; // set when a 360° clip is shown as a normal picture
@@ -153,7 +174,7 @@ class Segment {
   int get maxOutMs => isImage ? 60000 : media.durationMs;
   bool get hasLook => brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0;
   bool get hasEffects =>
-      flip || blur > 0 || sharpen > 0 || vignette > 0 || fadeInMs > 0 || fadeOutMs > 0 || !zoom.isNone || stab != null || view360 != null;
+      flip || blur > 0 || sharpen > 0 || vignette > 0 || pixelate > 0 || fx != 'none' || fadeInMs > 0 || fadeOutMs > 0 || !zoom.isNone || stab != null || view360 != null;
 
   /// A 360° clip (equirectangular: twice as wide as it is high).
   bool get is360 => !isImage && media.height > 0 && (media.width / media.height - 2).abs() < 0.02;
@@ -193,7 +214,7 @@ class Segment {
         'id': id, 'media': media.toJson(), 'in': inMs, 'out': outMs, 'speed': speed,
         'volume': volume, 'muted': muted, 'brightness': brightness, 'contrast': contrast,
         'saturation': saturation, 'warmth': warmth, 'look': look, 'rotate': rotate, 'flip': flip,
-        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette, 'denoise': denoise, 'stab': stab,
+        'fill': fill, 'blur': blur, 'sharpen': sharpen, 'vignette': vignette, 'pixelate': pixelate, 'fx': fx, 'fxAmount': fxAmount, 'denoise': denoise, 'stab': stab,
         'view360': view360?.toJson(), 'fadeIn': fadeInMs, 'fadeOut': fadeOutMs, 'audioFadeIn': audioFadeInMs, 'audioFadeOut': audioFadeOutMs,
         'zoom': zoom.toJson(), 'transition': transition, 'transitionMs': transitionMs,
         'reversedFrom': reversedFrom,
@@ -215,6 +236,9 @@ class Segment {
     ..blur = _d(m['blur'])
     ..sharpen = _d(m['sharpen'])
     ..vignette = _d(m['vignette'])
+    ..pixelate = _i(m['pixelate']).clamp(0, maxPixelate).toInt()
+    ..fx = styles.containsKey(m['fx']) ? m['fx'] as String : 'none'
+    ..fxAmount = _d(m['fxAmount'], 0.5).clamp(0.0, 1.0).toDouble()
     ..denoise = _d(m['denoise'])
     ..stab = (m['stab'] as Map?)?.cast<String, dynamic>()
     ..view360 = m['view360'] is Map ? View360.fromJson(m['view360'] as Map) : null
@@ -415,6 +439,8 @@ class Project {
   String aspect = 'original';
   String resolution = 'original';
   String background = 'black'; // black | blur (behind clips that don't fill the frame)
+  String quality = 'auto'; // export quality, see [qualities]
+  double customMbps = 0; // video bit rate for quality 'custom' (0 = not chosen yet)
 
   Project({String? id, required this.name, DateTime? updated})
       : id = id ?? newId(),
@@ -491,6 +517,7 @@ class Project {
         'texts': texts.map((t) => t.toJson()).toList(),
         'audios': audios.map((a) => a.toJson()).toList(),
         'aspect': aspect, 'resolution': resolution, 'background': background,
+        'quality': quality, 'customMbps': customMbps,
       };
 
   factory Project.fromJson(Map m) {
@@ -502,7 +529,9 @@ class Project {
       ..audios = [for (final a in (m['audios'] as List? ?? [])) AudioItem.fromJson(a as Map)]
       ..aspect = (m['aspect'] as String?) ?? 'original'
       ..resolution = (m['resolution'] as String?) ?? 'original'
-      ..background = (m['background'] as String?) ?? 'black';
+      ..background = (m['background'] as String?) ?? 'black'
+      ..quality = qualities.containsKey(m['quality']) ? m['quality'] as String : 'auto'
+      ..customMbps = _d(m['customMbps']);
     final old = m['music']; // version 1 had a single music track
     if (old is Map && p.audios.isEmpty) {
       p.audios.add(AudioItem(MediaInfo.fromMap(old['media'] as Map),
@@ -527,20 +556,56 @@ String formatTime(int ms, {bool tenths = false}) {
 
 // Export size -----------------------------------------------------------------------------------
 
+/// Export quality choices. 'auto' is what the apps always did: the standard rate for the
+/// frame size, or the original's rate when that is higher (up to twice the standard).
+const qualities = <String, String>{
+  'auto': 'Automatic', 'small': 'Smaller file', 'balanced': 'Balanced', 'high': 'High', 'custom': 'Custom',
+};
+
+/// The standard rate for a [w] x [h] picture: bits per second at 30 frames a second.
+int _standardBitrate(int w, int h, bool hevc) => (w * h * 30 * (hevc ? 0.10 : 0.14)).round();
+
 /// Bits per second the phones use when they re-encode a [w] x [h] video (the same rule as the
 /// Android exporter; the iPhone's encoder picks its own rate, which is close to this).
 int encodeBitrate(int w, int h, {required bool hevc, int sourceBitrate = 0}) {
-  final target = (w * h * 30 * (hevc ? 0.10 : 0.14)).round();
+  final target = _standardBitrate(w, h, hevc);
   return math.max(target, math.min(sourceBitrate, target * 2)).clamp(2000000, 120000000);
 }
 
-/// Roughly how many bytes the exported file will have. [lossless]: the clips are copied, so
-/// the size follows from the originals; otherwise from the encoder's bit rate.
-int estimateExportBytes(Project p, int w, int h, {required bool lossless}) {
+/// The recommended upper limit: more than this makes the file bigger without a visible gain.
+int recommendedMaxBitrate(int w, int h, {required bool hevc}) =>
+    (_standardBitrate(w, h, hevc) * 2).clamp(2000000, 120000000);
+
+/// The highest rate the Custom choice offers.
+int customMaxBitrate(int w, int h, {required bool hevc}) =>
+    (_standardBitrate(w, h, hevc) * 4).clamp(4000000, 120000000);
+
+/// Video bits per second for an export [quality] (see [qualities]).
+int qualityBitrate(String quality, double customMbps, int w, int h, {required bool hevc, int sourceBitrate = 0}) {
+  final std = _standardBitrate(w, h, hevc);
+  final rate = switch (quality) {
+    'small' => std ~/ 2,
+    'balanced' => std,
+    'high' => std * 2,
+    'custom' when customMbps > 0 => (customMbps * 1e6).round(),
+    _ => encodeBitrate(w, h, hevc: hevc, sourceBitrate: sourceBitrate),
+  };
+  return rate.clamp(1000000, 120000000);
+}
+
+/// What the exporters look at to choose a format: is it H.265, and the first video's bit rate.
+(bool hevc, int sourceBitrate) exportSource(Project p) {
   final videos = [for (final s in p.segments) if (!s.isImage) s];
   final hevc = videos.any((s) => s.media.videoMime == 'video/hevc' || s.media.hdr);
-  final source = videos.isEmpty ? 0 : videos.first.media.bitrate;
-  final encoded = encodeBitrate(w, h, hevc: hevc, sourceBitrate: source) + 192000;
+  return (hevc, videos.isEmpty ? 0 : videos.first.media.bitrate);
+}
+
+/// Roughly how many bytes the exported file will have. [lossless]: the clips are copied, so
+/// the size follows from the originals; otherwise from the video bit rate ([bitrate], or the
+/// automatic one when it is not given).
+int estimateExportBytes(Project p, int w, int h, {required bool lossless, int? bitrate}) {
+  final (hevc, source) = exportSource(p);
+  final encoded = (bitrate ?? encodeBitrate(w, h, hevc: hevc, sourceBitrate: source)) + 192000;
   if (!lossless) return (encoded / 8 * p.durationMs / 1000).round();
   var bytes = 0.0;
   for (final s in p.segments) {
@@ -563,6 +628,28 @@ String formatBytes(int bytes) {
     v /= 1000;
   }
   return '';
+}
+
+// Clips that lie the other way ---------------------------------------------------------------------
+
+/// Video clips that are turned the other way than most of the video: landscape among portrait
+/// clips or the reverse. Only what is already known about the files is used (no decoding).
+/// Empty when there are fewer than three videos or the mix is fairly even (over 35 %), since
+/// then it is probably meant. Photos, square clips and 360° clips are not counted.
+List<Segment> turnedOtherWay(List<Segment> segments) {
+  final wide = <Segment>[], tall = <Segment>[];
+  for (final s in segments) {
+    if (s.isImage || s.view360 != null || s.is360) continue;
+    final (w, h) = s.displaySize;
+    if (w <= 0 || h <= 0) continue;
+    final a = w / h;
+    if (a > 1.05) wide.add(s);
+    if (a < 1 / 1.05) tall.add(s);
+  }
+  final all = wide.length + tall.length;
+  final few = wide.length < tall.length ? wide : tall;
+  if (all < 3 || few.isEmpty || wide.length == tall.length || few.length > all * 0.35) return const [];
+  return few;
 }
 
 // Info ------------------------------------------------------------------------------------------

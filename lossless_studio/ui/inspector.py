@@ -5,10 +5,10 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QSlider,
-                               QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
+                               QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from ..media import fmt_duration
-from ..project import (BACKGROUNDS, CANVASES, LOOKS, MAX_SPEED, MIN_SPEED, PRESETS, SPEEDS, TIMELAPSE_SPEED, TEXT_ANIMS_IN, TEXT_ANIMS_OUT,
+from ..project import (BACKGROUNDS, CANVASES, FX, FX_WITH_AMOUNT, LOOKS, MAX_SPEED, MIN_SPEED, PIXELATE_MAX, PIXELATE_MIN, PIXELATE_SIZES, PRESETS, SPEEDS, TIMELAPSE_SPEED, TEXT_ANIMS_IN, TEXT_ANIMS_OUT,
                        TEXT_POSITIONS, TEXT_STYLES, TRANSITIONS, AudioItem, OverlayItem, Project, Segment,
                        TextItem, Transform)
 from .preview import fmt_time
@@ -109,6 +109,9 @@ class _Base(QWidget):
 
 # ============================================================== segment
 class SegmentPage(_Base):
+    pixelate_to_all = Signal()
+    fx_to_all = Signal()
+
     def __init__(self):
         super().__init__()
         self.seg: Segment | None = None
@@ -234,11 +237,68 @@ class SegmentPage(_Base):
                        (self.fade_in, "fade_in"), (self.fade_out, "fade_out")):
             s.moved.connect(lambda v, k=key: self._set(k, v))
             lay.addWidget(s)
+        lay.addWidget(_label("Style", "sectionTitle"))
+        self.fx_group = QButtonGroup(self)
+        keys = list(FX)
+        for part in (keys[:4], keys[4:]):
+            row = QHBoxLayout()
+            row.setSpacing(5)
+            for key in part:
+                b = _chip(FX[key])
+                b.setProperty("fx", key)
+                self.fx_group.addButton(b)
+                b.clicked.connect(lambda _=False, key=key: (self._set("fx", key), self._show_fx()))
+                row.addWidget(b)
+            row.addStretch(1)
+            lay.addLayout(row)
+        self.fx_amount = _Slider("Amount", 0, 100, 100, lambda v: f"{v * 100:.0f}")
+        self.fx_amount.moved.connect(lambda v: self._set("fx_amount", v))
+        lay.addWidget(self.fx_amount)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.fx_all = QPushButton("Apply to all clips")
+        self.fx_all.setObjectName("ghost")
+        self.fx_all.setToolTip("Give every clip and photo on the timeline this style and amount")
+        self.fx_all.clicked.connect(lambda: self.fx_to_all.emit())
+        row.addWidget(self.fx_all)
+        lay.addLayout(row)
+        lay.addWidget(_label("Pixelate", "sectionTitle"))
+        row = QHBoxLayout()
+        row.setSpacing(5)
+        self.pixel_group = QButtonGroup(self)
+        for n in (0, *PIXELATE_SIZES):
+            b = _chip(str(n) if n else "Off")
+            b.setProperty("pixels", n)
+            b.setToolTip("No pixelation" if not n else f"Squares of {n} pixels (on a 1080p picture)")
+            self.pixel_group.addButton(b)
+            b.clicked.connect(lambda _=False, n=n: (self._set("pixelate", n), self._show_pixelate()))
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(_label("Any size"))
+        self.pixel_spin = QSpinBox()
+        self.pixel_spin.setRange(0, PIXELATE_MAX)
+        self.pixel_spin.setSpecialValueText("Off")
+        self.pixel_spin.setSuffix(" px")
+        self.pixel_spin.setKeyboardTracking(False)
+        self.pixel_spin.valueChanged.connect(self._pixel_typed)
+        row.addWidget(self.pixel_spin)
+        row.addStretch(1)
+        self.pixel_all = QPushButton("Apply to all clips")
+        self.pixel_all.setObjectName("ghost")
+        self.pixel_all.setToolTip("Give every clip and photo on the timeline this pixelate setting")
+        self.pixel_all.clicked.connect(lambda: self.pixelate_to_all.emit())
+        row.addWidget(self.pixel_all)
+        lay.addLayout(row)
         self.stab = QCheckBox("Stabilize shaky footage")
         self.stab.toggled.connect(lambda c: self._set("stabilize", c))
         lay.addWidget(self.stab)
         lay.addWidget(_label("Fades go from / to black and include the sound. Stabilizing analyses the "
-                             "clip first (slow for 4K), zooms in slightly, and works in 8-bit.", "hint"))
+                             "clip first (slow for 4K), zooms in slightly, and works in 8-bit. Pixelate turns "
+                             "the picture into squares; the size is relative to the picture, so it looks the "
+                             "same at every export size. A style changes the whole look of the clip; "
+                             "pause to see it exactly.", "hint"))
         lay.addStretch(1)
         return w
 
@@ -304,6 +364,33 @@ class SegmentPage(_Base):
         return w
 
     # ---- actions ----
+    def _pixel_typed(self, v):
+        if self.loading or self.seg is None:
+            return
+        self._set("pixelate", 0 if v < PIXELATE_MIN else int(v))
+        self._show_pixelate()
+
+    def _show_fx(self):
+        """Chips and the amount slider follow the clip's style."""
+        was, self.loading = self.loading, True
+        fx = self.seg.edit.fx if self.seg.edit.fx in FX else "none"
+        for b in self.fx_group.buttons():
+            b.setChecked(b.property("fx") == fx)
+        self.fx_amount.set(self.seg.edit.fx_amount)
+        self.fx_amount.setEnabled(fx in FX_WITH_AMOUNT)
+        self.loading = was
+
+    def _show_pixelate(self):
+        """Chips and the typed value follow the clip's pixelate size."""
+        was, self.loading = self.loading, True
+        n = self.seg.edit.pixelate if self.seg.edit.pixelate >= PIXELATE_MIN else 0
+        self.pixel_group.setExclusive(False)
+        for b in self.pixel_group.buttons():
+            b.setChecked(b.property("pixels") == n)
+        self.pixel_group.setExclusive(True)
+        self.pixel_spin.setValue(n)
+        self.loading = was
+
     def _speed_typed(self, v):
         if self.loading or self.seg is None:
             return
@@ -406,6 +493,10 @@ class SegmentPage(_Base):
             self.sharpen.set(e.sharpen)
             self.vignette.set(e.vignette)
             self.blur.set(e.blur)
+            self._show_pixelate()
+            self._show_fx()
+            self.fx_all.setEnabled(len(project.segments) > 1)
+            self.pixel_all.setEnabled(len(project.segments) > 1)
             self.fade_in.set(e.fade_in)
             self.fade_out.set(e.fade_out)
             self.stab.setChecked(e.stabilize)
@@ -806,6 +897,8 @@ class ProjectPage(_Base):
 # ============================================================ container
 class Inspector(QStackedWidget):
     changed = Signal(str)
+    pixelate_to_all = Signal()
+    fx_to_all = Signal()
     transition_to_all = Signal()
     text_style_to_all = Signal()
 
@@ -822,6 +915,8 @@ class Inspector(QStackedWidget):
             self.addWidget(p)
             p.changed.connect(self.changed)
         self.transition_page.to_all.connect(self.transition_to_all)
+        self.segment_page.pixelate_to_all.connect(self.pixelate_to_all)
+        self.segment_page.fx_to_all.connect(self.fx_to_all)
         self.text_page.style_to_all.connect(self.text_style_to_all)
 
     def show_for(self, kind: str, obj, project: Project):

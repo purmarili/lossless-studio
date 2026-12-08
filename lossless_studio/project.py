@@ -87,6 +87,51 @@ TEXT_ANIMS_OUT = {"none": "None", "fade": "Fade", "pop": "Pop", "slide_down": "S
 
 STILL_LENGTH = 4.0         # default length of a photo / freeze frame
 
+# Pixelate: the size of the squares, as pixels of a picture whose shorter side is 1080.
+# It is relative to the picture, so a video looks the same at every export size.
+PIXELATE_SIZES = (4, 6, 8, 12, 16, 24, 32)
+PIXELATE_MIN, PIXELATE_MAX = 2, 64
+
+
+def pixel_block(size: int, width: int, height: int) -> int:
+    """Side of the squares in real pixels for a picture of *width* x *height* (0 = off)."""
+    if size < PIXELATE_MIN:
+        return 0
+    return max(2, round(min(size, PIXELATE_MAX) * min(width, height) / 1080))
+
+
+# Styles: one per clip, with an amount (0..1) where it makes sense. The phone apps use the
+# same names and the same rules, so a style looks alike everywhere.
+FX = {"none": "Original", "glitch": "Glitch", "vhs": "VHS", "grain": "Film grain", "poster": "Poster",
+      "sketch": "Sketch", "negative": "Negative", "mirror": "Mirror"}
+FX_WITH_AMOUNT = ("glitch", "vhs", "grain", "poster", "sketch")
+
+
+def orientation_outliers(segments, min_clips: int = 3, max_share: float = 0.35,
+                         square: float = 1.05) -> tuple[str, list, int]:
+    """Video clips that are shown the other way round than most of the timeline.
+
+    Returns ("landscape" | "portrait", [segments], clips looked at): how the few are shown
+    and which they are; ("", [], n) when there is nothing to say. Only what is already known about the files
+    is used (size and rotation), so 100 clips cost nothing. Nearly square clips and photos
+    are left out; a timeline that is mixed about evenly is taken as intended."""
+    sides: dict[str, list] = {"landscape": [], "portrait": []}
+    for s in segments:
+        v = None if (s.kind != "video" or s.clip.error) else s.clip.v
+        if v is None:
+            continue
+        w, h = v.display_size
+        if s.edit.rotate % 180 == 90:
+            w, h = h, w
+        if min(w, h) <= 0 or max(w, h) / min(w, h) <= square:
+            continue
+        sides["landscape" if w > h else "portrait"].append(s)
+    few, many = sorted(sides.items(), key=lambda kv: len(kv[1]))
+    total = len(few[1]) + len(many[1])
+    if total < min_clips or not few[1] or len(few[1]) / total > max_share:
+        return "", [], total
+    return few[0], few[1], total
+
 
 # --------------------------------------------------------------------------- #
 # Main track
@@ -132,6 +177,9 @@ class ClipEdit:
     sharpen: float = 0.0         # 0..1
     vignette: float = 0.0        # 0..1
     blur: float = 0.0            # 0..1
+    pixelate: int = 0            # size of the squares (see pixel_block), 0 = off
+    fx: str = "none"             # style, a key of FX
+    fx_amount: float = 0.5       # 0..1, how strong the style is (FX_WITH_AMOUNT)
     stabilize: bool = False
     fade_in: float = 0.0         # picture fades in from black (seconds)
     fade_out: float = 0.0
@@ -157,7 +205,12 @@ class ClipEdit:
 
     @property
     def has_effects(self) -> bool:
-        return self.sharpen > 1e-3 or self.vignette > 1e-3 or self.blur > 1e-3 or self.stabilize
+        return (self.sharpen > 1e-3 or self.vignette > 1e-3 or self.blur > 1e-3 or self.stabilize
+                or self.pixelate >= PIXELATE_MIN or self.has_fx)
+
+    @property
+    def has_fx(self) -> bool:
+        return self.fx != "none" and self.fx in FX
 
     @property
     def has_visual(self) -> bool:
@@ -386,6 +439,17 @@ class ExportPreset:
     crf: int = 16
     max_fps: float | None = None
     audio_bitrate: str = "256k"
+
+
+# Quality of the parts that are re-encoded: key -> (label, change of the encoder's quality
+# number; +6 is about half the data). "high" is what each export format is tuned for.
+QUALITIES = {
+    "small": ("Smaller file", 6),
+    "balanced": ("Balanced", 3),
+    "high": ("High (recommended)", 0),
+    "custom": ("Custom…", 0),
+}
+DEFAULT_QUALITY = "high"
 
 
 PRESETS = {

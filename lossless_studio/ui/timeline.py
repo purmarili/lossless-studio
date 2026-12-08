@@ -66,6 +66,7 @@ class Timeline(QWidget):
     request_split = Signal()
     request_delete = Signal()
     request_duplicate = Signal()
+    request_upscale = Signal(str)             # segment id: AI upscale this clip
     request_info = Signal(str, str)           # kind, id: show the properties of this item's file
     media_dropped = Signal(object, str, object)   # items, "ids" | "paths", destination
 
@@ -608,7 +609,15 @@ class Timeline(QWidget):
         if h.kind in ("segment", "overlay", "audio"):
             m.addSeparator()
             a_info = m.addAction("Info\tAlt+Enter")
+        a_up = None
+        if h.kind == "segment":
+            seg = next((x for x in self.project.segments if x.id == h.id), None) if self.project else None
+            if seg is not None and seg.kind == "video":
+                a_up = m.addAction("AI upscale…")
         act = m.exec(gpos)
+        if a_up is not None and act == a_up:
+            self.request_upscale.emit(h.id)
+            return
         if a_info is not None and act == a_info:
             self.request_info.emit(h.kind, h.id)
             return

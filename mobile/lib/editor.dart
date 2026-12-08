@@ -305,6 +305,41 @@ class EditorScreenState extends State<EditorScreen> {
     selection = Selection(Sel.segment, segs.first.id);
     commit();
     toast('Added ${segs.length} item${segs.length == 1 ? '' : 's'}');
+    await warnTurned(segs);
+  }
+
+  /// After adding clips: says when a few of them lie the other way than the rest of the video
+  /// (landscape among portrait clips or the reverse) and offers to rotate them.
+  Future<void> warnTurned(List<Segment> added) async {
+    final odd = turnedOtherWay(project.segments);
+    if (!mounted || !odd.any(added.contains)) return;
+    final (w, h) = odd.first.displaySize;
+    final how = w > h ? 'landscape' : 'portrait', rest = w > h ? 'portrait' : 'landscape';
+    final videos = project.segments.where((s) => !s.isImage).length;
+    final names = [for (final s in odd.take(6)) s.media.name].join(', ');
+    final turn = await showDialog<int>(
+      context: context,
+      builder: (c) => AlertDialog(
+        key: const Key('turnedDialog'),
+        title: Text(odd.length == 1 ? '1 clip may need rotating' : '${odd.length} clips may need rotating'),
+        content: Text(
+          '${odd.length} of $videos videos ${odd.length == 1 ? 'is' : 'are'} $how while the rest are $rest: '
+          '$names${odd.length > 6 ? ' and ${odd.length - 6} more' : ''}.\n\n'
+          'Rotate ${odd.length == 1 ? 'it' : 'them'} now? You can undo this, or rotate single clips later with the Rotate tool.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Leave')),
+          TextButton(key: const Key('turnLeft'), onPressed: () => Navigator.pop(c, 270), child: const Text('Rotate left')),
+          TextButton(key: const Key('turnRight'), onPressed: () => Navigator.pop(c, 90), child: const Text('Rotate right')),
+        ],
+      ),
+    );
+    if (turn == null || !mounted) return;
+    for (final s in odd) {
+      s.rotate = (s.rotate + turn) % 360;
+    }
+    commit();
+    toast('Rotated ${odd.length} clip${odd.length == 1 ? '' : 's'}');
   }
 
   Future<void> addOverlay() async {
@@ -372,7 +407,10 @@ class EditorScreenState extends State<EditorScreen> {
       ..warmth = s.warmth
       ..blur = s.blur
       ..sharpen = s.sharpen
-      ..vignette = s.vignette;
+      ..vignette = s.vignette
+      ..pixelate = s.pixelate
+      ..fx = s.fx
+      ..fxAmount = s.fxAmount;
     var at = i + 1;
     if (local > minClipMs && s.lengthMs - local > minClipMs) {
       split(); // splits clip i at the playhead
@@ -864,6 +902,7 @@ class EditorScreenState extends State<EditorScreen> {
         if (!seg.isImage) _Tool(seg.muted ? Icons.volume_off : Icons.volume_up, 'Volume', () => showVolumeSheet(this, seg)),
         _Tool(Icons.tune, 'Adjust', () => showAdjustSheet(this, seg)),
         _Tool(Icons.auto_fix_high, 'Effects', () => showEffectsSheet(this, seg)),
+        _Tool(Icons.blur_on, 'Style', () => showStyleSheet(this, seg)),
         _Tool(Icons.crop, 'Zoom', () => showZoomSheet(this, seg)),
         if (seg.is360 || seg.view360 != null) _Tool(Icons.threesixty, '360° view', () => showView360Sheet(this, seg)),
         if (i < project.segments.length - 1) _Tool(Icons.auto_awesome_motion, 'Transition', () => showTransitionSheet(this, i)),

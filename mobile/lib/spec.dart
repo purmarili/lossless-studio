@@ -21,7 +21,9 @@ double _ramp(int t, int from, int to) => to <= from ? (t >= to ? 1 : 0) : ((t - 
 double _fades(int t, int start, int end, int fi, int fo) =>
     math.min(fi <= 0 ? 1.0 : _ramp(t, start, start + fi), fo <= 0 ? 1.0 : 1 - _ramp(t, end - fo, end));
 
-String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = const [], bool original = false}) {
+/// [bitrate]: video bits per second for a re-encoded export (0 = the engine's own choice).
+String buildSpec(Project p, int w, int h,
+    {List<Map<String, dynamic>> texts = const [], bool original = false, int bitrate = 0}) {
   final segs = p.segments;
   final starts = p.starts();
   final total = p.durationMs;
@@ -64,7 +66,7 @@ String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = co
       'start': start, 'layer': layer, 'speed': s.speed, 'volume': vol, 'muted': s.muted, 'gain': gain,
       'brightness': s.brightness, 'contrast': s.contrast, 'saturation': s.saturation, 'warmth': s.warmth,
       'rotate': s.rotate, 'flip': s.flip, 'fill': s.fill, 'bg': (!s.fill && p.background == 'blur') ? 'blur' : 'black',
-      'blur': s.blur, 'sharpen': s.sharpen, 'vignette': s.vignette, 'denoise': s.denoise, 'stab': s.stab,
+      'blur': s.blur, 'sharpen': s.sharpen, 'vignette': s.vignette, 'pixelate': s.pixelate, 'fx': s.fx, 'fxAmount': s.fxAmount, 'denoise': s.denoise, 'stab': s.stab,
       'view360': s.view360?.toJson(),
     });
 
@@ -119,7 +121,7 @@ String buildSpec(Project p, int w, int h, {List<Map<String, dynamic>> texts = co
   }
 
   return jsonEncode({
-    'w': w, 'h': h, 'original': original, 'duration': total,
+    'w': w, 'h': h, 'original': original, 'duration': total, 'bitrate': bitrate,
     'segments': segments, 'transitions': transitions, 'blacks': blacks, 'zooms': zooms,
     'overlays': overlays, 'audios': audios, 'texts': texts,
   });

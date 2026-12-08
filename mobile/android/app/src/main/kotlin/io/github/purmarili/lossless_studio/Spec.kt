@@ -43,14 +43,20 @@ data class SegSpec(
     val rotate: Int, val flip: Boolean, val fill: Boolean, val blurBackground: Boolean,
     val blur: Float, val sharpen: Float, val vignette: Float, val denoise: Float = 0f, val stab: StabData? = null,
     val view360: View360? = null,
+    val pixelate: Float = 0f,   // block size in pixels of a 1080p picture, 0 = off (see pixelBlock)
+    val fx: String = "none",    // style, see FxEffect
+    val fxAmount: Float = 0.5f,
 ) {
     /** Faster than 8x (as lib/model.dart): played without the clip's own sound, at a normal frame rate. */
     val timelapse: Boolean get() = !image && speed > 8f + 1e-4f
     val lengthMs: Long get() = if (image) outMs - inMs else Math.round((outMs - inMs) / speed.toDouble())   // rounded like lib/model.dart
     val endMs: Long get() = startMs + lengthMs
     val hasLook: Boolean get() = brightness != 0f || contrast != 0f || saturation != 0f || warmth != 0f
-    val hasEffects: Boolean get() = flip || blur > 0f || sharpen > 0f || vignette > 0f || blurBackground || stab != null || view360 != null
+    val hasEffects: Boolean get() = flip || blur > 0f || sharpen > 0f || vignette > 0f || pixelate > 0f || fx != "none" || blurBackground || stab != null || view360 != null
 }
+
+/** The real block size in pixels of a pixelated [w] x [h] picture (as pixelBlock in lib/model.dart). */
+fun pixelBlock(pixelate: Float, w: Int, h: Int): Float = if (pixelate <= 0f) 0f else maxOf(2f, pixelate * minOf(w, h) / 1080f)
 
 /** A 360° clip shown as a normal picture (see View360Effect). Angles in degrees. */
 class View360(val mode: String, val yaw: Float, val pitch: Float, val roll: Float, val fov: Float) {
@@ -114,6 +120,7 @@ data class ProjectSpec(
     val width: Int, val height: Int, val original: Boolean, val durationMs: Long,
     val segments: List<SegSpec>, val transitions: List<TransitionSpec>, val blacks: List<BlackSpec>,
     val zooms: List<ZoomSpec>, val overlays: List<OverlaySpec>, val audios: List<AudioSpec>, val texts: List<TextSpec>,
+    val bitrate: Int = 0,   // video bits per second for a re-encoded export, 0 = chosen by the exporter
 ) {
     val layered: Boolean get() = segments.any { it.layer != 0 }
 
@@ -133,7 +140,8 @@ data class ProjectSpec(
                     s.f("brightness"), s.f("contrast"), s.f("saturation"), s.f("warmth"),
                     s.optInt("rotate"), s.optBoolean("flip"), s.optBoolean("fill"), s.optString("bg") == "blur",
                     s.f("blur"), s.f("sharpen"), s.f("vignette"), s.f("denoise"), StabData.parse(s.optJSONObject("stab")),
-                    View360.parse(s.optJSONObject("view360")),
+                    View360.parse(s.optJSONObject("view360")), s.f("pixelate"),
+                    s.optString("fx", "none"), s.f("fxAmount", 0.5),
                 )
             }
             return ProjectSpec(
@@ -161,6 +169,7 @@ data class ProjectSpec(
                         it.optString("animIn", "none"), it.optString("animOut", "none"), it.optLong("animMs", 400),
                     )
                 },
+                o.optInt("bitrate"),
             )
         }
     }

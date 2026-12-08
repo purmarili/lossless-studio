@@ -136,6 +136,40 @@ The window has four parts:
 - **● Voice-over**: records your microphone while the video plays.
 - **CC Auto captions**: turns speech into subtitles **offline** with whisper.cpp. Nothing is uploaded. A speech model (148 MB to 1.5 GB) is downloaded once, after you confirm. Voice-activity detection skips silence and noise. Accuracy for Georgian is clearly lower than for English or Russian: use the "Accurate" or "Best" model and set the language. Every caption can be corrected afterwards.
 
+### Pixelate and styles
+
+In the **Effects** tab of a selected clip:
+
+- **Pixelate** draws the picture in square blocks: pick 4, 6, 8 … 32 or type any size from 2 to 64.
+  The size is counted on a 1080p picture, so a clip looks the same whether you export in 720p or 4K.
+- **Style** gives the clip a look: Glitch, VHS, Film grain, Poster, Sketch, Negative or Mirror, with
+  an Amount slider where it makes sense.
+- **Apply to all clips** copies the setting to the whole timeline (one undo step).
+
+The paused preview shows the exact result. While playing, pixelation is approximated and styles
+are not shown. Such clips are re-encoded on export; untouched clips are still copied.
+
+### AI upscaling
+
+**✨ AI upscale** (toolbar, or right-click a video clip) makes a new file with 2× or 4× the
+resolution using [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), and puts it in place of the
+clip. The original file is never changed.
+
+- **Fast** suits animation, game footage and clean video. **Detailed** is for real footage and is
+  about ten times slower.
+- It needs a graphics card (Vulkan). On a fast card a minute of 1080p → 4K takes about 10 minutes
+  with Fast and well over an hour with Detailed.
+- Only the part of the file that the clip uses is upscaled.
+- It invents plausible detail rather than recovering real detail: faces and noisy footage can
+  look artificial. HDR footage comes out in standard range.
+
+### Clips that need rotating
+
+When you add clips and a few of them are landscape while most are portrait (or the other way
+round), a bar above the timeline names them and offers **Show next**, **Rotate left** and
+**Rotate right**. It only looks at each file's size and rotation, so it is instant even for
+hundreds of files. It cannot see a picture that was filmed sideways.
+
 ### Export formats
 
 | Format | Use it for |
@@ -146,6 +180,15 @@ The window has four parts:
 | **720p — small file** | H.264 SDR at 30 fps, for sending by message. |
 
 **Frame shape** can turn the video into 9:16 (Reels, TikTok, Shorts), 1:1 or 4:5. Clips are cropped to fill the frame without being enlarged, so 4K landscape becomes 1216×2160 vertical. Combine it with 1080p to get the standard 1080×1920.
+
+### Quality and bit rate
+
+The export dialog has a **Quality** choice for the parts that are re-encoded: *Smaller file*,
+*Balanced*, *High (recommended)* and *Custom…*, where you type the video bit rate in Mbps. Next
+to it the dialog shows the recommended upper limit for the chosen size: above it the file only
+gets bigger. A higher bit rate than your originals have cannot add quality either. The expected
+size follows the choice. Parts that are copied losslessly keep their original data whatever you
+choose.
 
 ### Smart cut: how trimming stays lossless
 

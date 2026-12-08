@@ -20,7 +20,9 @@ param(
     [switch]$SkipTests,
     [string]$Python = "python",
     [string]$FFmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip",
-    [string]$WhisperUrl = "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip"
+    [string]$WhisperUrl = "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip",
+    [string]$UpscalerUrl = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip",
+    [string]$UpscalerSha256 = "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d"
 )
 
 # "Continue": PyInstaller/pip log to stderr, which Windows PowerShell 5.1 would
@@ -81,6 +83,30 @@ if (-not (Test-Path "whisper\whisper-cli.exe")) {
     }
 }
 
+# 2c. Real-ESRGAN (AI upscaling; runs on the graphics card through Vulkan) -----------
+if (-not (Test-Path "realesrgan\realesrgan-ncnn-vulkan.exe")) {
+    Step "Downloading Real-ESRGAN"
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ls-realesrgan-" + [guid]::NewGuid())
+    New-Item -ItemType Directory $tmp | Out-Null
+    try {
+        Invoke-WebRequest -Uri $UpscalerUrl -OutFile "$tmp\realesrgan.zip"
+        $hash = (Get-FileHash "$tmp\realesrgan.zip" -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne $UpscalerSha256.ToLower()) { throw "Real-ESRGAN download has an unexpected checksum: $hash" }
+        Expand-Archive "$tmp\realesrgan.zip" -DestinationPath "$tmp\x"
+        $cli = Get-ChildItem -Recurse "$tmp\x" -Filter realesrgan-ncnn-vulkan.exe | Select-Object -First 1
+        New-Item -ItemType Directory -Force realesrgan\models | Out-Null
+        Copy-Item (Join-Path $cli.DirectoryName "realesrgan-ncnn-vulkan.exe"), (Join-Path $cli.DirectoryName "vcomp140.dll") -Destination realesrgan
+        # only the models the app offers: Fast (2x, 4x) and Detailed (4x)
+        "realesr-animevideov3-x2", "realesr-animevideov3-x4", "realesrgan-x4plus" | ForEach-Object {
+            Copy-Item (Join-Path $cli.DirectoryName "models\$_.bin"), (Join-Path $cli.DirectoryName "models\$_.param") -Destination realesrgan\models
+        }
+        Invoke-WebRequest "https://raw.githubusercontent.com/xinntao/Real-ESRGAN/master/LICENSE" -OutFile realesrgan\LICENSE.txt
+        Invoke-WebRequest "https://raw.githubusercontent.com/Tencent/ncnn/master/LICENSE.txt" -OutFile realesrgan\LICENSE-ncnn.txt
+    } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+}
+
 # 3. Tests ------------------------------------------------------------------------
 if (-not $SkipTests) {
     Step "Running engine and editor tests"
@@ -129,6 +155,7 @@ if ($OneFile) {
     Remove-Item -Recurse "$qt\plugins\platforminputcontexts" -ErrorAction SilentlyContinue
     Copy-Item -Recurse ffmpeg "dist\$AppName\ffmpeg"
     if (Test-Path whisper) { Copy-Item -Recurse whisper "dist\$AppName\whisper" }
+    if (Test-Path realesrgan) { Copy-Item -Recurse realesrgan "dist\$AppName\realesrgan" }
     Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md "dist\$AppName\" -Force
     Step "Creating zip"
     $zip = "dist\$AppName-win64.zip"

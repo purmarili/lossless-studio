@@ -27,7 +27,7 @@ for try in $(seq 1 $TRIES); do
 
   # macOS has no `timeout`, so the run goes to the background and is watched from here.
   : > "$LOG"
-  flutter test integration_test/engine_test.dart -d "$UDID" >> "$LOG" 2>&1 &
+  flutter test integration_test/engine_test.dart -d "$UDID" --dart-define=KEEP_FRAMES=true >> "$LOG" 2>&1 &
   pid=$!
   tail -f "$LOG" &
   tailpid=$!

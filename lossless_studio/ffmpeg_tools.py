@@ -70,6 +70,24 @@ def whisper_path() -> str | None:
     return shutil.which("whisper-cli")
 
 
+def upscaler_path() -> str | None:
+    """realesrgan-ncnn-vulkan (AI upscaling) shipped in the ``realesrgan`` folder, if present
+    with its models. ``LOSSLESS_STUDIO_REALESRGAN_DIR`` names another folder."""
+    exe = "realesrgan-ncnn-vulkan.exe" if os.name == "nt" else "realesrgan-ncnn-vulkan"
+    roots = [Path(__file__).resolve().parent.parent]
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        roots = [exe_dir, Path(getattr(sys, "_MEIPASS", exe_dir))] + roots
+    dirs = [r / "realesrgan" for r in roots]
+    override = os.environ.get("LOSSLESS_STUDIO_REALESRGAN_DIR")
+    if override:
+        dirs.insert(0, Path(override))
+    for d in dirs:
+        if (d / exe).is_file() and (d / "models").is_dir():
+            return str(d / exe)
+    return None
+
+
 def ffmpeg_path() -> str:
     return find_binary("ffmpeg")
 

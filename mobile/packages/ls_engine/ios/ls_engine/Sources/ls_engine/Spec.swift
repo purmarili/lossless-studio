@@ -59,13 +59,16 @@ struct SegSpec {
   let denoise: Float
   let stab: StabData?
   let view360: View360Spec?
+  let pixelate: Double  // block size in pixels of a 1080p picture, 0 = off
+  let fx: String  // style: none, glitch, vhs, grain, poster, sketch, negative, mirror
+  let fxAmount: Double
 
   /// Faster than 8x (as lib/model.dart): played without the clip's own sound.
   var timelapse: Bool { !image && speed > 8.0001 }
   var lengthMs: Int64 { image ? outMs - inMs : Int64((Double(outMs - inMs) / speed).rounded()) }  // rounded like lib/model.dart
   var endMs: Int64 { startMs + lengthMs }
   var hasLook: Bool { brightness != 0 || contrast != 0 || saturation != 0 || warmth != 0 }
-  var hasEffects: Bool { flip || blur > 0 || sharpen > 0 || vignette > 0 || blurBackground || stab != nil || view360 != nil }
+  var hasEffects: Bool { flip || blur > 0 || sharpen > 0 || vignette > 0 || pixelate > 0 || fx != "none" || blurBackground || stab != nil || view360 != nil }
 
   /// Source time (ms) shown at output time [ms].
   func sourceMs(_ ms: Double) -> Double { Double(inMs) + (ms - Double(startMs)) * (image ? 1 : speed) }
@@ -182,6 +185,7 @@ struct ProjectSpec {
   let overlays: [OverlaySpec]
   let audios: [AudioSpec]
   let texts: [TextSpec]
+  let bitrate: Int  // video bits per second the export may use at most, 0 = no limit
 
   static func parse(_ json: String) throws -> ProjectSpec {
     guard let data = json.data(using: .utf8),
@@ -204,7 +208,8 @@ struct ProjectSpec {
         warmth: d(m, "warmth"), rotate: Int(i(m, "rotate")), flip: b(m, "flip"), fill: b(m, "fill"),
         blurBackground: s(m, "bg") == "blur", blur: d(m, "blur"), sharpen: d(m, "sharpen"),
         vignette: d(m, "vignette"), denoise: Float(d(m, "denoise")), stab: StabData.parse(m["stab"]),
-        view360: View360Spec.parse(m["view360"]))
+        view360: View360Spec.parse(m["view360"]), pixelate: d(m, "pixelate"),
+        fx: s(m, "fx", "none"), fxAmount: d(m, "fxAmount", 0.5))
     }
     return ProjectSpec(
       width: Int(i(o, "w")), height: Int(i(o, "h")), original: b(o, "original"), durationMs: i(o, "duration"),
@@ -238,7 +243,7 @@ struct ProjectSpec {
           png: s($0, "png"), startMs: i($0, "start"), endMs: i($0, "end"), x: d($0, "x"), y: d($0, "y"),
           widthFrac: d($0, "wf"), animIn: s($0, "animIn", "none"), animOut: s($0, "animOut", "none"),
           animMs: i($0, "animMs", 400))
-      })
+      }, bitrate: Int(i(o, "bitrate")))
   }
 }
 

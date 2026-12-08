@@ -24,6 +24,14 @@ and autosaved projects. Exports are lossless when nothing needs re-encoding. An 
 turned into a video clip when it is added (`Gif.kt`, `Gif.swift`). Before an export the app shows
 about how large the video will be and how much storage is free.
 
+The **Style** tool of a clip pixelates it (blocks of any size) or gives it a look: glitch, VHS,
+film grain, poster, sketch, negative or mirror; both can be copied to all clips. The export sheet
+has a **Quality** choice for re-encoded exports (Automatic, Smaller file, Balanced, High, or a
+custom bit rate) and shows the recommended upper limit. On iPhone the system encoder chooses the
+bit rate itself, so there the choice is an upper limit and the default is the highest quality.
+When a few added clips are landscape while the rest are portrait (or the reverse), the app says so
+and offers to rotate them.
+
 On iPhone an export only runs while the app is on screen: iOS does not let an app draw video in
 the background. The screen is kept on during an export, and an export that was interrupted starts
 again by itself when the user comes back.

@@ -407,6 +407,215 @@ class RenderTests(unittest.TestCase):
         self.assertIn("stereo", music["Sound"])
         self.assertNotIn("Resolution", music)
 
+    def test_pixelate(self):
+        from lossless_studio import projectio
+        from lossless_studio.project import pixel_block
+        # the size is relative to the picture: the same look at every export size
+        self.assertEqual([pixel_block(n, 1920, 1080) for n in (0, 1, 2, 8, 64, 500)], [0, 0, 2, 8, 64, 64])
+        self.assertEqual(pixel_block(8, 3840, 2160), 16)
+        self.assertEqual(pixel_block(8, 1080, 1920), 8)
+        self.assertEqual(pixel_block(4, 640, 360), 2)
+        clip = self.clips["h264"]                      # 640x360
+        seg = Segment(clip)
+        self.assertFalse(seg.edit.has_visual)
+        seg.edit.pixelate = 32                         # squares of 11 pixels here
+        self.assertTrue(seg.edit.has_effects and seg.edit.has_visual and seg.edited)
+        plain = Segment(clip)
+        project = Project([seg, plain])
+        self.assertTrue(render._needs_encode(seg, render.make_target(project)))
+        self.assertFalse(render._needs_encode(plain, render.make_target(project)))
+        res, m = self.render(project, "pixelate.mp4")
+        self.assertEqual((m.v.width, m.v.height), (640, 360))
+        self.assertAlmostEqual(m.duration, 16, delta=0.2)
+        out = self.out / "pixelate.mp4"
+        cols, rows = 59, 33                            # ceil(640 / 11), ceil(360 / 11)
+
+        def squares_error(t):
+            """How much the picture at *t* differs from itself made of squares (0 = it is)."""
+            def gray(extra):
+                raw = subprocess.run([ff.ffmpeg_path(), "-v", "error", "-ss", str(t), "-i", str(out), "-frames:v", "1",
+                                      "-vf", extra + "format=gray", "-f", "rawvideo", "-"],
+                                     capture_output=True, check=True).stdout
+                self.assertEqual(len(raw), 640 * 360)
+                return raw
+            a = gray("")
+            b = gray(f"scale={cols}:{rows}:flags=area,scale=640:360:flags=neighbor,")
+            return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+        blocky, normal = squares_error(2.0), squares_error(10.0)
+        self.assertLess(blocky, 3.0, "the pixelated clip is made of squares")
+        self.assertGreater(normal, blocky * 3, "the clip after it is untouched")
+        # the paused preview shows the same squares; the setting is saved with the project
+        png = render.preview_frame(seg, project, 1.0, 320)
+        self.assertTrue(png and png.startswith(b"\x89PNG"))
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "p.lsproj"
+            projectio.save(project, path)
+            again, _, _ = projectio.load(path, image_clip)
+            self.assertEqual([s.edit.pixelate for s in again.segments], [32, 0])
+
+    def test_styles(self):
+        from lossless_studio import projectio
+        from lossless_studio.project import FX, FX_WITH_AMOUNT
+        self.assertEqual(list(FX), ["none", "glitch", "vhs", "grain", "poster", "sketch", "negative", "mirror"])
+        # the filters follow the rules the phone apps use
+        sf = render.style_filters
+        self.assertEqual(sf("glitch", 0.5, 1920, 1080), ["rgbashift=rh=-19:bh=19:edge=smear"])
+        self.assertEqual(sf("glitch", 0.0, 1920, 1080), ["rgbashift=rh=-1:bh=1:edge=smear"])
+        vhs = sf("vhs", 1.0, 3840, 2160)
+        self.assertIn("rgbashift=rh=-12:bh=12:edge=smear", vhs)
+        self.assertTrue(any(f.startswith("drawgrid=") and ":h=8:t=4:c=black@0.450" in f for f in vhs), vhs)
+        self.assertTrue(any(":h=2:t=1:c=black@0.150" in f for f in sf("vhs", 0.0, 640, 360)))
+        self.assertEqual(sf("grain", 1.0, 640, 360), ["noise=alls=45:allf=t"])
+        self.assertEqual(sf("grain", 0.0, 640, 360), [])
+        self.assertIn("floor(val*6/(maxval+1))*maxval/5", sf("poster", 0.5, 640, 360)[0])   # round(8 - 2.5) = 6
+        self.assertIn("floor(val*3/", sf("poster", 1.0, 640, 360)[0])
+        self.assertEqual(sf("sketch", 0.5, 640, 360)[0], "sobel=planes=1:scale=3.000")
+        self.assertEqual(sf("none", 0.5, 640, 360), [])
+        self.assertEqual(sf("mirror", 0.5, 640, 360), [])            # built in seg_chain (two branches)
+
+        clip = self.clips["h264"]                                    # 640x360
+        segs = []
+        for fx in FX:
+            s = Segment(clip)
+            s.edit.start, s.edit.end, s.edit.fx = 1.0, 2.0, fx
+            self.assertEqual(s.edit.has_effects, fx != "none")
+            segs.append(s)
+        self.assertTrue(all(k in FX for k in FX_WITH_AMOUNT))
+        bad = Segment(clip)
+        bad.edit.fx = "from-a-newer-version"                         # unknown: left alone, no re-encode
+        self.assertFalse(bad.edit.has_effects)
+        project = Project(segs)
+        res, m = self.render(project, "styles.mp4")
+        self.assertEqual((m.v.width, m.v.height), (640, 360))
+        self.assertAlmostEqual(m.duration, len(FX), delta=0.3)
+
+        def gray(t):
+            raw = subprocess.run([ff.ffmpeg_path(), "-v", "error", "-ss", str(t), "-i", str(self.out / "styles.mp4"),
+                                  "-frames:v", "1", "-vf", "format=gray", "-f", "rawvideo", "-"],
+                                 capture_output=True, check=True).stdout
+            self.assertEqual(len(raw), 640 * 360)
+            return raw
+
+        plain = gray(0.5)
+        for i, fx in enumerate(FX):
+            if fx == "none":
+                continue
+            pic = gray(i + 0.5)
+            diff = sum(abs(a - b) for a, b in zip(plain, pic)) / len(plain)
+            self.assertGreater(diff, 0.5, f"style {fx} changes the picture")
+            if fx == "mirror":                                       # right half = left half, mirrored
+                rows = [pic[y * 640:(y + 1) * 640] for y in range(0, 360, 7)]
+                sym = sum(abs(r[x] - r[639 - x]) for r in rows for x in range(0, 316)) / (len(rows) * 316)
+                self.assertLess(sym, 4.0)
+            if fx == "sketch":                                       # mostly white paper
+                self.assertGreater(sum(pic) / len(pic), 150)
+        # 10-bit HEVC and a rotated HDR clip go through every style too (paused preview frame)
+        for key in ("open", "hlg"):
+            for fx in FX:
+                s = Segment(self.clips[key])
+                s.edit.fx, s.edit.fx_amount = fx, 1.0
+                png = render.preview_frame(s, Project([s]), 1.0, 320)
+                self.assertTrue(png and png.startswith(b"\x89PNG"), f"{key} {fx}")
+        s10 = Segment(self.clips["open"])
+        s10.edit.start, s10.edit.end, s10.edit.fx = 1.0, 2.0, "poster"
+        res, m = self.render(Project([s10]), "styles10.mov")
+        self.assertEqual(m.v.pix_fmt, "yuv420p10le")
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "p.lsproj"
+            segs[1].edit.fx_amount = 0.8
+            projectio.save(project, path)
+            again, _, _ = projectio.load(path, image_clip)
+            self.assertEqual([s.edit.fx for s in again.segments], list(FX))
+            self.assertAlmostEqual(again.segments[1].edit.fx_amount, 0.8)
+
+    def test_quality_and_bitrate(self):
+        clip = self.clips["h264"]
+        p = Project([Segment(clip)], preset="720p")
+        base = render.make_target(p)
+        self.assertEqual((base.crf, base.bitrate), (23, 0))
+        sizes = {}
+        for q in ("small", "balanced", "high"):
+            tgt = render.set_quality(render.make_target(p), q)
+            sizes[q] = render.estimate_size(p, tgt)
+            self.assertEqual(tgt.crf, {"small": 29, "balanced": 26, "high": 23}[q])
+            self.assertIn("-crf", render._encoder_args(tgt))
+        self.assertTrue(sizes["small"] < sizes["balanced"] < sizes["high"], sizes)
+        self.assertEqual(sizes["high"], render.estimate_size(p, base), "High is what the app did before")
+        tgt = render.make_target(p)
+        for q in ("small", "custom", "high", "small"):       # choosing again starts from the format's own value
+            render.set_quality(tgt, q, 3.0)
+        self.assertEqual((tgt.crf, tgt.bitrate), (29, 0))
+        # a bit rate of one's own
+        tgt = render.set_quality(render.make_target(p), "custom", 0.8)
+        self.assertEqual(tgt.bitrate, 800_000)
+        args = render._encoder_args(tgt)
+        self.assertEqual(args[args.index("-b:v") + 1], "800000")
+        self.assertNotIn("-crf", args)
+        self.assertAlmostEqual(render.estimate_size(p, tgt), (800_000 + 128_000) / 8 * 8, delta=2000)
+        out = self.out / "rate.mp4"
+        res = render.render_project(p, out, lambda f, s, st: None, threading.Event(), None, tgt)
+        self.assertTrue(out.exists(), res)
+
+        def video_rate(path):
+            pkts = ff.decode(ff.run([ff.ffprobe_path(), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                     "packet=size", "-of", "csv=p=0", str(path)]).stdout).split()
+            return sum(int(x.strip(",")) for x in pkts) * 8 / probe(path).duration
+        low = video_rate(out)
+        self.assertTrue(500_000 < low < 1_100_000, low)
+        out2 = self.out / "rate2.mp4"
+        render.render_project(p, out2, lambda f, s, st: None, threading.Event(), None,
+                              render.set_quality(render.make_target(p), "custom", 2.4))
+        high = video_rate(out2)
+        self.assertTrue(1_700_000 < high < 3_100_000, high)
+        # HEVC takes the bit rate too
+        p4 = Project([Segment(clip)], preset="4k")
+        out3 = self.out / "rate3.mp4"
+        render.render_project(p4, out3, lambda f, s, st: None, threading.Event(), None,
+                              render.set_quality(render.make_target(p4), "custom", 0.8))
+        self.assertEqual(probe(out3).v.codec, "hevc")
+        self.assertTrue(450_000 < video_rate(out3) < 1_150_000, video_rate(out3))
+        # recommended upper limit: 1080p30 H.264 about 16 Mbit/s, 4K60 HEVC a few times that
+        fake = render.make_target(Project([Segment(self.clips["hlg"])], preset="1080p"))
+        fake.width, fake.height = 1920, 1080
+        self.assertAlmostEqual(render.recommended_max_bitrate(fake, 30) / 1e6, 15.7, delta=0.3)
+        self.assertGreater(render.recommended_max_bitrate(fake, 60), render.recommended_max_bitrate(fake, 30))
+        self.assertGreater(render.recommended_max_bitrate(fake, 30), render.encode_bitrate(fake, 30))
+        # when nothing is re-encoded there is no quality to choose
+        both = Project([Segment(clip), Segment(self.clips["h264b"])])
+        t2 = render.make_target(both)
+        self.assertFalse(render.encodes_picture(both, t2))
+        self.assertEqual(render.source_bitrate(both, t2), 0.0)
+        both.segments[0].edit.pixelate = 8
+        self.assertTrue(render.encodes_picture(both, t2))
+        self.assertAlmostEqual(render.source_bitrate(both, t2), clip.size * 8 / clip.duration, delta=1)
+        self.assertEqual(render.export_fps(both, t2), 30.0)
+
+    def test_orientation_outliers(self):
+        from types import SimpleNamespace as NS
+        from lossless_studio.project import orientation_outliers
+
+        def seg(w, h, rotate=0, kind="video", error=None):
+            return NS(kind=kind, edit=NS(rotate=rotate), clip=NS(error=error, v=NS(display_size=(w, h))))
+        tall, wide = (1080, 1920), (1920, 1080)
+        segs = [seg(*tall) for _ in range(97)] + [seg(*wide) for _ in range(3)]
+        word, few, total = orientation_outliers(segs)
+        self.assertEqual((word, len(few), total), ("landscape", 3, 100))
+        self.assertTrue(all(s in segs[97:] for s in few))
+        word, few, total = orientation_outliers([seg(*wide), seg(*wide), seg(*tall), seg(*wide)])
+        self.assertEqual((word, len(few), total), ("portrait", 1, 4))
+        # the clip's own rotation counts: once turned, it no longer stands out
+        self.assertEqual(orientation_outliers([seg(*wide), seg(*wide), seg(*tall, rotate=90)])[0], "")
+        self.assertEqual(orientation_outliers([seg(*wide), seg(*wide), seg(*wide, rotate=270)])[0], "portrait")
+        # nothing to say: too few clips, all alike, mixed about evenly, square, photos, unreadable files
+        self.assertEqual(orientation_outliers([seg(*wide), seg(*tall)]), ("", [], 2))
+        self.assertEqual(orientation_outliers([seg(*wide)] * 5)[0], "")
+        self.assertEqual(orientation_outliers([seg(*wide)] * 5 + [seg(*tall)] * 4)[0], "")
+        self.assertEqual(orientation_outliers([seg(*wide)] * 5 + [seg(1080, 1100)])[0], "")
+        self.assertEqual(orientation_outliers([seg(*wide)] * 5 + [seg(*tall, kind="image")])[0], "")
+        self.assertEqual(orientation_outliers([seg(*wide)] * 5 + [seg(*tall, error="bad")])[0], "")
+        self.assertEqual(orientation_outliers([]), ("", [], 0))
+
     def test_preview_frame(self):
         seg = Segment(self.clips["hlg"])
         seg.edit.look = "bw"

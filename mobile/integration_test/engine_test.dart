@@ -7,10 +7,12 @@
 // iPhone simulator, grant saving to Photos first (see .github/workflows/mobile.yml).
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:lossless_studio/engine.dart';
@@ -23,9 +25,9 @@ import 'fixtures.dart';
 bool isJpeg(Uint8List? b) => b != null && b.length > 200 && b[0] == 0xFF && b[1] == 0xD8;
 
 /// Exports [p] and returns the 'exportDone' event; fails on 'exportError' or after 4 minutes.
-Future<Map<String, dynamic>> export(Project p, String name) async {
+Future<Map<String, dynamic>> export(Project p, String name, {int bitrate = 0}) async {
   final (w, h) = p.canvas();
-  final spec = buildSpec(p, w, h, original: p.aspect == 'original' && p.resolution == 'original');
+  final spec = buildSpec(p, w, h, original: p.aspect == 'original' && p.resolution == 'original', bitrate: bitrate);
   final done = Completer<Map<String, dynamic>>();
   var lastProgress = -1.0;
   final sub = Engine.events.listen((e) {
@@ -40,6 +42,39 @@ Future<Map<String, dynamic>> export(Project p, String name) async {
   } finally {
     await sub.cancel();
   }
+}
+
+/// The picture at [ms] of [uri] as RGBA bytes, with its size.
+Future<(ByteData, int, int)> pixels(String uri, int ms) async {
+  final jpg = (await Engine.thumbnails(uri, false, [ms], maxWidth: 320, maxHeight: 180)).single!;
+  if (const bool.fromEnvironment('KEEP_FRAMES')) {
+    // For looking at a frame on the computer: flutter test ... --dart-define=KEEP_FRAMES=true
+    final b64 = base64Encode(jpg), name = '${uri.split('/').last}_$ms';
+    for (var i = 0; i < b64.length; i += 700) {
+      // ignore: avoid_print
+      print('FRAME $name ${b64.substring(i, math.min(b64.length, i + 700))}');
+    }
+  }
+  final img = (await (await ui.instantiateImageCodec(jpg)).getNextFrame()).image;
+  return ((await img.toByteData(format: ui.ImageByteFormat.rawRgba))!, img.width, img.height);
+}
+
+/// How much of the picture at [ms] of [uri] is detail: the share of neighbouring points
+/// (2 pixels apart) that clearly differ, in the top left corner of [right] x [bottom] pixels.
+/// Big flat blocks give a low number.
+Future<double> detail(String uri, int ms, {required int right, required int bottom}) async {
+  final (px, width, height) = await pixels(uri, ms);
+  var changes = 0, pairs = 0;
+  for (var y = 2; y < math.min(bottom, height); y++) {
+    for (var x = 2; x < math.min(right, width - 2); x++) {
+      final a = (y * width + x) * 4, b = a + 8;
+      final d = (px.getUint8(a) - px.getUint8(b)).abs() + (px.getUint8(a + 1) - px.getUint8(b + 1)).abs() +
+          (px.getUint8(a + 2) - px.getUint8(b + 2)).abs();
+      pairs++;
+      if (d > 24) changes++;
+    }
+  }
+  return changes / pairs;
 }
 
 void main() {
@@ -230,6 +265,76 @@ void main() {
     final done = await export(p, 'it_gif');
     final out = await Engine.probe(done['uri'] as String);
     expect(out.durationMs, inInclusiveRange(4900, 5600));
+  });
+
+  testWidgets('a pixelated clip is exported in big blocks', (_) async {
+    final p = Project(name: 'Pixels')..segments.add(Segment(video)..pixelate = 64);
+    final (w, h) = p.canvas();
+    final (mode, _) = await Engine.plan(buildSpec(p, w, h, original: true));
+    expect(mode, 'encode');
+    final done = await export(p, 'it_pixelate');
+    final out = await Engine.probe(done['uri'] as String);
+    expect((out.width, out.height), (320, 180));
+    expect(out.durationMs, inInclusiveRange(3700, 4300));
+    // The corner with the running clock is full of fine detail. 64 on a 180-pixel-high picture
+    // gives blocks of about 11 pixels: far fewer changes from one point to the next.
+    final plain = await detail(video.uri, 2000, right: 100, bottom: 36);
+    final blocks = await detail(done['uri'] as String, 2000, right: 100, bottom: 36);
+    debugPrint('detail: plain $plain, pixelated $blocks');
+    expect(plain, greaterThan(0.2));
+    expect(blocks, lessThan(plain * 0.6), reason: 'plain $plain, pixelated $blocks');
+  });
+
+  testWidgets('every style is exported and changes the picture', (_) async {
+    final (plain, w, h) = await pixels(video.uri, 2000);
+    for (final fx in styles.keys.where((k) => k != 'none')) {
+      final p = Project(name: fx)..segments.add(Segment(video, inMs: 1500, outMs: 2500)..fx = fx);
+      final done = await export(p, 'it_fx_$fx');
+      final (px, w2, h2) = await pixels(done['uri'] as String, 500);
+      expect((w2, h2), (w, h), reason: fx);
+      var diff = 0.0, mirror = 0.0;
+      for (var y = 0; y < h; y += 2) {
+        for (var x = 0; x < w; x += 2) {
+          final i = (y * w + x) * 4, m = (y * w + (w - 1 - x)) * 4;
+          for (var c = 0; c < 3; c++) {
+            diff += (px.getUint8(i + c) - plain.getUint8(i + c)).abs();
+            mirror += (px.getUint8(i + c) - px.getUint8(m + c)).abs();
+          }
+        }
+      }
+      final n = (w ~/ 2) * (h ~/ 2) * 3;
+      debugPrint('style $fx: changed by ${(diff / n).toStringAsFixed(1)}, left/right differ by ${(mirror / n).toStringAsFixed(1)}');
+      expect(diff / n, greaterThan(3), reason: '$fx looks like the original');
+      if (fx == 'mirror') expect(mirror / n, lessThan(12), reason: 'the two halves are not mirrored');
+      if (fx == 'negative') {
+        // Light becomes dark: the brightness of every point is turned around.
+        var sum = 0.0;
+        for (var i = 0; i < w * h * 4; i += 4 * 7) {
+          sum += (px.getUint8(i + 1) + plain.getUint8(i + 1) - 255).abs();
+        }
+        expect(sum / (w * h / 7), lessThan(40), reason: 'not a negative');
+      }
+    }
+  });
+
+  testWidgets('a lower export quality gives a smaller file of the same length', (_) async {
+    final p = Project(name: 'Quality')
+      ..segments.add(Segment(video)..brightness = 0.1)
+      ..resolution = '720';
+    Future<(int, int)> run(String name, int bitrate) async {
+      final done = await export(p, name, bitrate: bitrate);
+      final uri = done['uri'] as String;
+      final d = await Engine.details(uri);
+      return ((d['size'] as num).toInt(), (await Engine.probe(uri)).durationMs);
+    }
+
+    // The iPhone can only be held below a limit: there 0 means "the best it can make".
+    final (big, bigMs) = await run('it_quality_high', Platform.isIOS ? 0 : 8000000);
+    final (small, smallMs) = await run('it_quality_low', 600000);
+    debugPrint('quality: high $big bytes, low $small bytes');
+    expect(bigMs, inInclusiveRange(3700, 4300));
+    expect(smallMs, inInclusiveRange(3700, 4300));
+    expect(small, lessThan(big * 0.7), reason: 'high $big bytes, low $small bytes');
   });
 
   testWidgets('the engine reports the size and sound format of a file', (_) async {

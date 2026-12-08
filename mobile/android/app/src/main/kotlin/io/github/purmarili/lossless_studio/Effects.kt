@@ -156,6 +156,205 @@ void main() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Styles: glitch, VHS, film grain, poster, sketch, negative, mirror (one per clip, with a
+// strength). The iPhone engine (Compositor.swift) and the desktop app draw the same looks.
+// ---------------------------------------------------------------------------------------------
+
+class FxEffect(val kind: Int, val amount: Float) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = FxProgram(this, useHdr)
+
+    companion object {
+        private val KINDS = listOf("glitch", "vhs", "grain", "poster", "sketch", "negative", "mirror")
+
+        /** The shader's number for a style name, or null for "none" and unknown names. */
+        fun kind(name: String): Int? = KINDS.indexOf(name).takeIf { it >= 0 }?.plus(1)
+    }
+}
+
+private class FxProgram(private val e: FxEffect, useHdr: Boolean) :
+    BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+
+    private val program: GlProgram = try {
+        GlProgram(FrameProgram.VERTEX, FRAGMENT)
+    } catch (ex: GlUtil.GlException) {
+        throw VideoFrameProcessingException(ex)
+    }
+    private var w = 1f
+    private var h = 1f
+
+    init {
+        program.setBufferAttribute(
+            "aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+        )
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        w = inputWidth.toFloat()
+        h = inputHeight.toFloat()
+        return Size(inputWidth, inputHeight)
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            program.use()
+            program.setSamplerTexIdUniform("uTex", inputTexId, 0)
+            program.setFloatUniform("uW", w)
+            program.setFloatUniform("uH", h)
+            program.setFloatUniform("uFx", e.kind.toFloat())
+            program.setFloatUniform("uAmount", e.amount)
+            // A different number for every frame (the grain moves); kept small for float precision.
+            program.setFloatUniform("uSeed", ((presentationTimeUs / 1000) % 10007).toFloat() / 10007f)
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (ex: GlUtil.GlException) {
+            throw VideoFrameProcessingException(ex, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        try { program.delete() } catch (_: GlUtil.GlException) {}
+    }
+
+    companion object {
+        const val FRAGMENT = """
+precision highp float;
+uniform sampler2D uTex;
+uniform float uW;
+uniform float uH;
+uniform float uFx;      // 1 glitch, 2 VHS, 3 grain, 4 poster, 5 sketch, 6 negative, 7 mirror
+uniform float uAmount;  // 0..1
+uniform float uSeed;
+varying vec2 vTexCoord;
+
+vec3 tex(vec2 uv) { return texture2D(uTex, clamp(uv, 0.0, 1.0)).rgb; }
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float noise(vec2 uv, float cell) { return hash(floor(uv * vec2(uW, uH) / cell) + uSeed * vec2(37.0, 91.0)); }
+
+// Red moved left and blue moved right by d (a fraction of the width).
+vec3 split(vec2 uv, float d) {
+  return vec3(tex(uv + vec2(d, 0.0)).r, tex(uv).g, tex(uv - vec2(d, 0.0)).b);
+}
+
+void main() {
+  vec2 uv = vTexCoord;
+  vec3 col;
+  if (uFx < 1.5) {
+    col = split(uv, max(1.0 / uW, uAmount * 0.02));
+  } else if (uFx < 2.5) {
+    col = split(uv, max(1.0 / uW, 0.003));
+    col = mix(vec3(luma(col)), col, 0.8);
+    // Scan lines, counted from the top: the first half of every period is darker.
+    float period = max(2.0, 2.0 * floor(2.0 * min(uW, uH) / 1080.0 + 0.5));
+    float row = floor((1.0 - uv.y) * uH);
+    if (mod(row, period) < period * 0.5) col *= 1.0 - (0.15 + 0.3 * uAmount);
+    col = mix(col, vec3(noise(uv, 2.0)), 0.06);
+  } else if (uFx < 3.5) {
+    col = mix(tex(uv), vec3(noise(uv, max(1.0, min(uW, uH) / 720.0))), uAmount * 0.35);
+  } else if (uFx < 4.5) {
+    float n = floor(8.0 - 5.0 * uAmount + 0.5);
+    col = clamp(floor(tex(uv) * n) / (n - 1.0), 0.0, 1.0);
+  } else if (uFx < 5.5) {
+    vec2 px = max(1.0, min(uW, uH) / 720.0) / vec2(uW, uH);
+    float tl = luma(tex(uv + vec2(-px.x, px.y))), tc = luma(tex(uv + vec2(0.0, px.y))), tr = luma(tex(uv + px));
+    float ml = luma(tex(uv - vec2(px.x, 0.0))), mr = luma(tex(uv + vec2(px.x, 0.0)));
+    float bl = luma(tex(uv - px)), bc = luma(tex(uv - vec2(0.0, px.y))), br = luma(tex(uv + vec2(px.x, -px.y)));
+    float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+    float gy = (tl + 2.0 * tc + tr) - (bl + 2.0 * bc + br);
+    col = vec3(1.0 - clamp(length(vec2(gx, gy)) * (1.0 + 4.0 * uAmount), 0.0, 1.0));
+  } else if (uFx < 6.5) {
+    col = 1.0 - tex(uv);
+  } else {
+    col = tex(vec2(uv.x > 0.5 ? 1.0 - uv.x : uv.x, uv.y));
+  }
+  gl_FragColor = vec4(col, 1.0);
+}
+"""
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pixelate: the picture in square blocks of [block] pixels. Each block shows the average of four
+// points inside it, which keeps the blocks steady from frame to frame.
+// ---------------------------------------------------------------------------------------------
+
+class PixelateEffect(val block: Float) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = PixelateProgram(this, useHdr)
+}
+
+private class PixelateProgram(private val e: PixelateEffect, useHdr: Boolean) :
+    BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+
+    private val program: GlProgram = try {
+        GlProgram(FrameProgram.VERTEX, FRAGMENT)
+    } catch (ex: GlUtil.GlException) {
+        throw VideoFrameProcessingException(ex)
+    }
+    private var w = 1f
+    private var h = 1f
+
+    init {
+        program.setBufferAttribute(
+            "aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+        )
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        w = inputWidth.toFloat()
+        h = inputHeight.toFloat()
+        return Size(inputWidth, inputHeight)
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            program.use()
+            program.setSamplerTexIdUniform("uTex", inputTexId, 0)
+            program.setFloatUniform("uW", w)
+            program.setFloatUniform("uH", h)
+            program.setFloatUniform("uBlock", maxOf(1f, e.block))
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (ex: GlUtil.GlException) {
+            throw VideoFrameProcessingException(ex, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        try { program.delete() } catch (_: GlUtil.GlException) {}
+    }
+
+    companion object {
+        const val FRAGMENT = """
+precision highp float;
+uniform sampler2D uTex;
+uniform float uW;
+uniform float uH;
+uniform float uBlock;
+varying vec2 vTexCoord;
+
+void main() {
+  vec2 size = vec2(uW, uH);
+  // Blocks are counted from the top left corner, like the other apps do.
+  vec2 p = vec2(vTexCoord.x, 1.0 - vTexCoord.y) * size;
+  vec2 c = (floor(p / uBlock) + 0.5) * uBlock;
+  float q = uBlock * 0.25;
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    for (int j = 0; j < 2; j++) {
+      vec2 s = c + vec2(i == 0 ? -q : q, j == 0 ? -q : q);
+      s = clamp(s, vec2(0.5), size - 0.5) / size;
+      col += texture2D(uTex, vec2(s.x, 1.0 - s.y)).rgb;
+    }
+  }
+  gl_FragColor = vec4(col * 0.25, 1.0);
+}
+"""
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // 360° reframe: equirectangular picture -> a normal view (rectilinear), a fisheye look or a tiny
 // planet (stereographic, looking down), at the output size. Same maths as the iPhone engine.
 // ---------------------------------------------------------------------------------------------

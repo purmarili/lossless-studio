@@ -79,6 +79,86 @@ void main() {
     expect(exportSpaceNeeded(1000), 2100);
   });
 
+  test('pixelate keeps its look at every export size and forces a re-encode', () {
+    expect(pixelBlock(0, 1920, 1080), 0);
+    expect(pixelBlock(8, 1920, 1080), 8);
+    expect(pixelBlock(8, 3840, 2160), 16);
+    expect(pixelBlock(8, 1080, 1920), 8); // the short side counts
+    expect(pixelBlock(4, 320, 180), 2); // never finer than 2 pixels
+    final s = Segment(_clip('a', 4000))..pixelate = 12;
+    expect(s.hasEffects, isTrue);
+    final back = Segment.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map);
+    expect(back.pixelate, 12);
+    expect(Segment.fromJson({...s.toJson(), 'pixelate': 9999}).pixelate, maxPixelate);
+    final spec = jsonDecode(buildSpec(_project([s]), 1920, 1080, bitrate: 5000000)) as Map;
+    expect((spec['segments'] as List).first['pixelate'], 12);
+    expect(spec['bitrate'], 5000000);
+    expect((jsonDecode(buildSpec(_project([s]), 1920, 1080)) as Map)['bitrate'], 0);
+  });
+
+  test('a style is saved, sent to the engine and forces a re-encode', () {
+    final s = Segment(_clip('a', 4000))
+      ..fx = 'glitch'
+      ..fxAmount = 0.8;
+    expect(s.hasEffects, isTrue);
+    final back = Segment.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map);
+    expect((back.fx, back.fxAmount), ('glitch', 0.8));
+    expect(Segment.fromJson({...s.toJson(), 'fx': 'no-such-style'}).fx, 'none');
+    final seg = ((jsonDecode(buildSpec(_project([s]), 1920, 1080)) as Map)['segments'] as List).first as Map;
+    expect((seg['fx'], seg['fxAmount']), ('glitch', 0.8));
+    expect(Segment(_clip('b', 4000)).hasEffects, isFalse);
+  });
+
+  test('export quality: presets, the recommended limit and a custom rate', () {
+    const std = 1920 * 1080 * 30 * 0.14; // 8.7 Mbit/s
+    int q(String quality, {double custom = 0, int source = 0}) =>
+        qualityBitrate(quality, custom, 1920, 1080, hevc: false, sourceBitrate: source);
+    expect(q('small'), closeTo(std / 2, 2));
+    expect(q('balanced'), closeTo(std, 2));
+    expect(q('high'), closeTo(std * 2, 2));
+    expect(q('high'), recommendedMaxBitrate(1920, 1080, hevc: false));
+    expect(q('custom', custom: 12), 12000000);
+    // Automatic is what the apps always did: it follows the original up to the limit.
+    expect(q('auto'), closeTo(std, 2));
+    expect(q('auto', source: 12000000), 12000000);
+    expect(q('auto', source: 90000000), closeTo(std * 2, 2));
+    expect(q('custom'), q('auto')); // no rate chosen yet
+    expect(recommendedMaxBitrate(3840, 2160, hevc: true), closeTo(3840 * 2160 * 30 * 0.10 * 2, 2));
+    expect(customMaxBitrate(7680, 4320, hevc: false), 120000000);
+    // The size estimate follows the choice.
+    final p = _project([Segment(_clip('a', 60000))]);
+    expect(estimateExportBytes(p, 1920, 1080, lossless: false, bitrate: 4000000), closeTo((4000000 + 192000) / 8 * 60, 10));
+    // The choice is saved with the project; an unknown one falls back to automatic.
+    p
+      ..quality = 'custom'
+      ..customMbps = 12;
+    final back = Project.fromJson(jsonDecode(p.encode()) as Map);
+    expect((back.quality, back.customMbps), ('custom', 12));
+    expect(Project.fromJson({...p.toJson(), 'quality': 'x'}).quality, 'auto');
+  });
+
+  test('a few clips that lie the other way than the rest are found', () {
+    Segment clip(String name, int w, int h) => Segment(
+        MediaInfo(uri: 'file:///$name', name: name, kind: 'video', durationMs: 4000, width: w, height: h));
+    final tall = [for (var i = 0; i < 8; i++) clip('t$i', 1080, 1920)];
+    final wide = [clip('w0', 1920, 1080), clip('w1', 1920, 1080)];
+    expect(turnedOtherWay([...tall, ...wide]).map((s) => s.media.name), ['w0', 'w1']);
+    expect(turnedOtherWay([...wide, wide.first.clone(), tall.first]).map((s) => s.media.name), ['t0']);
+    // Once rotated, nothing is left to report.
+    for (final s in wide) {
+      s.rotate = 90;
+    }
+    expect(turnedOtherWay([...tall, ...wide]), isEmpty);
+    // Too few clips, an even mix, or nothing odd: no warning.
+    expect(turnedOtherWay([tall[0], clip('w', 1920, 1080)]), isEmpty);
+    expect(turnedOtherWay([tall[0], tall[1], clip('a', 1920, 1080), clip('b', 1920, 1080)]), isEmpty);
+    expect(turnedOtherWay([tall[0], tall[1], tall[2], clip('a', 1920, 1080), clip('b', 1920, 1080)]), isEmpty); // 40 %
+    expect(turnedOtherWay(tall), isEmpty);
+    // Photos and square clips say nothing about how the video is held.
+    final photo = Segment(MediaInfo(uri: 'file:///p', name: 'p', kind: 'image', width: 4000, height: 3000));
+    expect(turnedOtherWay([...tall, photo, clip('sq', 1080, 1080)]), isEmpty);
+  });
+
   test('sizes are written the way people read them', () {
     expect(formatBytes(950), '950 bytes');
     expect(formatBytes(1500000), '1.5 MB');

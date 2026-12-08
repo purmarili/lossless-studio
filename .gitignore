@@ -6,4 +6,5 @@ dist/
 *.spec
 ffmpeg/
 whisper/
+realesrgan/
 .claude/

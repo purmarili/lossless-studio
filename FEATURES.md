@@ -4,14 +4,14 @@ What each app can do today, what is missing, and what could come next. Details o
 features work are in [README.md](README.md) (Windows) and [mobile/README.md](mobile/README.md)
 (phones).
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-08.
 
 ## Where each app is
 
 | App | Version | Status |
 |---|---|---|
-| Windows | 1.7.0 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. |
-| iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (export fix, time-lapse speeds, GIFs, size before export, Info) was submitted for review on 2026-12-05 and is released automatically when approved. |
+| Windows | 1.7.0 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. Version 1.8.0 (pixelate, styles, export quality, AI upscaling, the note about clips that need rotating) is finished in the code and not released yet. |
+| iPhone | 1.0.0 | On the App Store since 2026-12-03. Version 1.1.0 (export fix, time-lapse speeds, GIFs, size before export, Info) was submitted for review on 2026-12-05 and is released automatically when approved. Version 1.2.0 (pixelate, styles, export quality, the note about clips that need rotating) is finished in the code and not sent to the stores yet. |
 | Android | 1.0.0 | Closed test on Google Play. Production needs 12 testers for 14 days. Version 1.1.0 was sent to the closed test on 2026-12-05 (in Google's review). |
 
 ## What the apps can do
@@ -31,6 +31,7 @@ Last updated: 2026-12-05.
 | Frame shapes (9:16, 1:1, 4:5 …), black or blurred background | ✅ | ✅ | ✅ | |
 | Says before export what is copied and what is re-encoded | ✅ | ✅ | ✅ | |
 | Shows the expected size and the free space before export | ✅ | ✅ | ✅ | An estimate ("about"); warns when it may not fit |
+| Quality of re-encoded parts: presets or your own bit rate | ✅ | ✅ | ➖ | Shows the recommended upper limit. iPhone: its encoder chooses the rate, so the choice is an upper limit ("Highest" is the default) |
 | Result checked after export | ✅ | ❌ | ❌ | Windows compares durations and the joins with the original |
 | Export continues in the background | ✅ | ✅ | ❌ | iPhone: the app has to stay open (the screen is kept on). An export that iOS interrupts starts again when you come back |
 
@@ -47,6 +48,8 @@ Last updated: 2026-12-05.
 | Colour: brightness, contrast, saturation, warmth, filters | ✅ | ✅ | ✅ | |
 | Rotate, mirror, fit or fill | ✅ | ✅ | ✅ | |
 | Sharpen, blur, vignette, fade from/to black | ✅ | ✅ | ✅ | |
+| Pixelate (blocks of any size), one clip or all | ✅ | ✅ | ✅ | The size is relative to the picture, so it looks the same at every export size |
+| Styles: glitch, VHS, film grain, poster, sketch, negative, mirror | ✅ | ✅ | ✅ | One style per clip with a strength. Windows shows it in the paused preview, not while playing |
 | Zoom, crop, Ken Burns | ✅ | ✅ | ✅ | |
 | Stabilize shaky footage | ✅ | ✅ | ✅ | |
 | Transitions between clips | 13 | 7 | 7 | |
@@ -58,6 +61,7 @@ Last updated: 2026-12-05.
 | Reduce background noise | ✅ | ✅ | ✅ | |
 | Automatic captions, on the device | ✅ | ✅ | ✅ | Windows and Android: whisper.cpp. iPhone: Apple speech recognition |
 | 360° video as a normal view or tiny planet | ✅ | ✅ | ✅ | |
+| AI upscaling (2× or 4×, Real-ESRGAN) | ✅ | ❌ | ❌ | Makes a new, larger file from a clip. Needs a graphics card and is slow: about 10 minutes for a minute of 1080p → 4K on a fast card. It invents plausible detail; faces can look artificial |
 | Raw Insta360 two-lens files (`.insv`) | ✅ | ❌ | ❌ | On phones, export from the Insta360 app first |
 | Sound waveform on the timeline | ✅ | ❌ | ❌ | |
 
@@ -68,6 +72,7 @@ Last updated: 2026-12-05.
 | Live preview of the whole edit | ✅ | ➖ | ✅ | Android: edits with transitions, overlays or a time-lapse play from a quick low-resolution render |
 | Full-screen preview | ✅ | ❌ | ❌ | Windows: F11, the button under the picture, or a double-click |
 | Info about a file (size, resolution, length, format, sound) | ✅ | ✅ | ✅ | Windows: the Info button, right-click or Alt+Enter. Phones: the Info tool of a selected clip |
+| Says when a few clips lie the other way (landscape among portrait) and rotates them | ✅ | ✅ | ✅ | From the files' own size and rotation, when clips are added. It cannot see a picture that was filmed sideways |
 | Projects saved and reopened | ✅ file | ✅ automatic | ✅ automatic | Projects cannot be moved between the Windows and phone apps |
 | Whole folder in recording order | ✅ | ❌ | ❌ | |
 | Media panel, drag and drop | ✅ | ❌ | ❌ | |
@@ -97,15 +102,23 @@ Last updated: 2026-12-05.
   edited.
 * **iPhone store page:** the screenshots are plain phone captures; better ones can go out with
   the next version.
+* **iPhone: pixelate, the styles and the quality limit** have only run on a simulator in the
+  cloud, not yet on a real iPhone.
+* **AI upscaling (Windows)** has only been tried on one computer with a fast graphics card and
+  short clips. Sources with a changing frame rate get a constant one; HDR sources come out in
+  standard range.
+* **Styles differ slightly between the apps** (the grain and the sketch lines most): each app
+  draws them with its own tools.
 * **Georgian captions** are clearly less accurate than English or Russian ones.
 
 ## Not there yet
 
 Things people may expect from a video editor that none of the apps have:
 
-* Upscaling or other picture enhancement (sharper 1080p → 4K)
+* Upscaling on phones (Windows has it)
 * Keyframes: values that change during a clip (volume, position, zoom of an overlay), speed ramps
-* More than one overlay track with its own effects; masks; green screen
+* More than one overlay track with its own effects (pixelate and styles are for clips on the
+  main track only); masks; green screen
 * Colour curves, LUT files
 * Stickers, shapes, drawn annotations; text templates
 * Hardware (GPU) encoding on Windows: re-encoding uses the processor only
@@ -138,7 +151,6 @@ In rough order. Nothing here is promised.
 
 **Later, if there is interest**
 
-* Upscaling
 * Keyframes and speed ramps
 * macOS and iPad versions
 * The interface in Georgian and Russian

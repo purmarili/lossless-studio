@@ -19,6 +19,12 @@ Read this first when picking the work up on another computer. The app itself is 
   animated GIFs as clips, the expected size and free storage before an export, and the fix for
   iPhone exports that failed when the phone locked itself (the screen now stays on; an export
   that iOS interrupts starts again when the app is back on screen, see `Exporter.swift`).
+* Version 1.2.0 (in the code since 2026-12-08, **not sent to the stores**): pixelate and styles
+  (`PixelateEffect` / `FxEffect` in `Effects.kt`, `style()` and CIPixellate in `Compositor.swift`),
+  an export quality (`qualityBitrate` in `lib/model.dart`; Android sets the encoder's bit rate,
+  the iPhone can only hold its preset below a size with `fileLengthLimit`), and a dialog when a
+  few added clips lie the other way than the rest (`turnedOtherWay`). Android: engine and UI
+  tests pass on the emulator (`integration_test/engine_test.dart`, `ui_test.dart`).
 * What every app can do, what is missing and what is planned: [../FEATURES.md](../FEATURES.md).
 
 ## Feature parity with the desktop app

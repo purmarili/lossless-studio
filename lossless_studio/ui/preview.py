@@ -19,12 +19,12 @@ from PySide6.QtCore import (QElapsedTimer, QObject, QPointF, QRectF, QRunnable, 
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap, QRadialGradient, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
-from PySide6.QtWidgets import (QFrame, QGraphicsBlurEffect, QGraphicsPixmapItem, QGraphicsRectItem,
+from PySide6.QtWidgets import (QFrame, QGraphicsBlurEffect, QGraphicsEffect, QGraphicsPixmapItem, QGraphicsRectItem,
                                QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QSlider, QVBoxLayout, QWidget)
 
 from .. import render
-from ..project import OverlayItem, Project, Segment, TextItem, ease
+from ..project import OverlayItem, Project, Segment, TextItem, ease, pixel_block
 from .textimg import text_image, typewriter_count, typewriter_timing
 
 
@@ -32,6 +32,34 @@ def fmt_time(t: float) -> str:
     t = max(0.0, t)
     m, s = divmod(t, 60)
     return f"{int(m)}:{s:04.1f}"
+
+
+class PixelateEffect(QGraphicsEffect):
+    """Live stand-in for the export's pixelate filter: the item is drawn in big squares.
+    (The squares follow the clip, not the canvas; the paused preview shows the exact picture.)"""
+
+    def __init__(self, scale_of_view):
+        super().__init__()
+        self.block = 8.0                      # side of a square in canvas pixels
+        self.scale_of_view = scale_of_view    # canvas pixels -> pixels on screen
+
+    def draw(self, painter):
+        got = self.sourcePixmap(Qt.CoordinateSystem.DeviceCoordinates)
+        pm, offset = got if isinstance(got, tuple) else (got, None)
+        if pm is None or pm.isNull() or offset is None:
+            self.drawSource(painter)
+            return
+        ratio = pm.devicePixelRatio() or 1.0
+        b = max(2.0, self.block * self.scale_of_view() * ratio)
+        small = pm.scaled(max(1, round(pm.width() / b)), max(1, round(pm.height() / b)),
+                          Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        small.setDevicePixelRatio(1.0)
+        painter.save()
+        painter.setWorldTransform(QTransform())
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.drawPixmap(QRectF(offset.x(), offset.y(), pm.width() / ratio, pm.height() / ratio),
+                           small, QRectF(small.rect()))
+        painter.restore()
 
 
 class _StillSignals(QObject):
@@ -472,11 +500,21 @@ class Preview(QWidget):
                     other.load(nxt.clip.path, nxt.src_time(0))
         # blur effect (approximate live)
         cur_item = self.photo if seg.kind == "image" else self.decks[self.cur].item
-        if seg.edit.blur > 1e-3:
-            eff = cur_item.graphicsEffect() or QGraphicsBlurEffect()
+        eff = cur_item.graphicsEffect()
+        block = pixel_block(seg.edit.pixelate, *self.canvas)
+        if block:                              # pixelate (it comes after the blur, so it wins)
+            if not isinstance(eff, PixelateEffect):
+                eff = PixelateEffect(lambda: self.view.transform().m11())
+                cur_item.setGraphicsEffect(eff)
+            if eff.block != block:
+                eff.block = float(block)
+                eff.update()
+        elif seg.edit.blur > 1e-3:
+            if not isinstance(eff, QGraphicsBlurEffect):
+                eff = QGraphicsBlurEffect()
+                cur_item.setGraphicsEffect(eff)
             eff.setBlurRadius(seg.edit.blur * 30)
-            cur_item.setGraphicsEffect(eff)
-        elif cur_item.graphicsEffect():
+        elif eff:
             cur_item.setGraphicsEffect(None)
         # vignette (approximate live)
         if seg.edit.vignette > 1e-3:
@@ -687,7 +725,7 @@ class Preview(QWidget):
             bars = abs(dw / max(dh, 1) - W / H) > 0.01 and not self.cover
         else:
             bars = False
-        return e.has_color or e.sharpen > 0 or e.blur > 0 or e.vignette > 0 or sdr or \
+        return e.has_color or e.sharpen > 0 or e.blur > 0 or e.vignette > 0 or e.pixelate > 0 or e.has_fx or sdr or \
             (bars and self.background == "blur")
 
     def _schedule_still(self):

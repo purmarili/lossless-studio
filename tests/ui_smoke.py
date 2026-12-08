@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog  # noqa: E402
 
 from lossless_studio import compat, ffmpeg_tools as ff  # noqa: E402
 from lossless_studio.media import probe  # noqa: E402
-from lossless_studio.ui import main_window as mw, theme  # noqa: E402
+from lossless_studio.ui import dialogs as mw_dialogs, main_window as mw, preview as mw_preview, theme  # noqa: E402
 
 samples, shots = Path(sys.argv[1]), Path(sys.argv[2])
 shots.mkdir(parents=True, exist_ok=True)
@@ -36,13 +36,40 @@ def fake_ask(parent, title, text, buttons, issues=None, footer=None):
     return answers.pop(0) if answers else buttons[-1][0]
 
 
+exports: list[dict] = []
+
+
+def fake_export(parent, *a, **kw):
+    """The real export dialog, shown but not waited for: looks at it, picks a bit rate of its own."""
+    dlg = mw_dialogs.ExportDialog(parent, *a, **kw)
+    dlg.show()
+    asked.append("Export edited video")
+    high = dlg.size.text()
+    said["Export edited video"] = dlg.text + "\n\n" + high
+    assert dlg.quality.isEnabled() and dlg.quality.currentData() == "high" and not dlg.mbps.isVisible()
+    dlg.quality.setCurrentIndex(dlg.quality.findData("small"))
+    small = dlg.size.text()
+    dlg.quality.setCurrentIndex(dlg.quality.findData("custom"))
+    dlg.mbps.setValue(2.0)
+    assert dlg.mbps.isVisible() and "Recommended upper limit: about " in dlg.note.text(), dlg.note.text()
+    shot("15_export_quality", dlg)
+    exports.append({"high": high, "small": small, "custom": dlg.size.text(), "note": dlg.note.text()})
+    choice = dlg.result_choice()
+    dlg.close()
+    return choice
+
+
 mw.ask = fake_ask
+mw.ask_export = fake_export
 mw.inform = lambda p, t, x: asked.append(t)
 
 app = QApplication(sys.argv)
 app.setStyle("Fusion")
 app.setStyleSheet(theme.STYLESHEET)
 win = mw.MainWindow()
+kept = {k: win.settings.value(k) for k in ("export_quality", "export_mbps")}     # put back at the end
+for k in kept:
+    win.settings.remove(k)
 win.resize(1440, 900)
 win.show()
 
@@ -216,6 +243,51 @@ insp.segment_page._kb_preset(*[__import__("lossless_studio.project", fromlist=["
 insp.segment_page._look_preset("warm")
 assert last.edit.tf_end is not None and last.edit.look == "warm"
 
+# pixelate: a chip, a typed size, then the same for every clip (one undo step)
+insp.segment_page.tabs.setCurrentIndex(2)
+page = insp.segment_page
+next(b for b in page.pixel_group.buttons() if b.property("pixels") == 16).click()
+assert last.edit.pixelate == 16 and last.edit.has_visual and page.pixel_spin.value() == 16
+win._seek(win.project.starts()[-1] + 0.5)
+assert isinstance(pv.decks[pv.cur].item.graphicsEffect(), mw_preview.PixelateEffect)
+pump(lambda: pv.still.isVisible(), 60)                 # the exact picture, made by FFmpeg
+shot("13b_pixelate")
+page.pixel_spin.setValue(10)
+assert last.edit.pixelate == 10 and not any(b.isChecked() for b in page.pixel_group.buttons())
+page.pixel_all.click()
+assert all(x.edit.pixelate == 10 for x in win.project.segments)
+win.undo()
+last = win.project.segments[-1]                         # undo puts a copy of the project back
+assert [x.edit.pixelate for x in win.project.segments].count(10) == 1 and last.edit.pixelate == 10
+next(b for b in page.pixel_group.buttons() if b.property("pixels") == 0).click()
+assert last.edit.pixelate == 0
+next(b for b in page.pixel_group.buttons() if b.property("pixels") == 24).click()
+assert last.edit.pixelate == 24
+
+# styles: a chip and its amount, then the same for every clip (one undo step)
+fx_chip = lambda key: next(b for b in page.fx_group.buttons() if b.property("fx") == key)  # noqa: E731
+assert [b.property("fx") for b in page.fx_group.buttons()] == ["none", "glitch", "vhs", "grain", "poster",
+                                                               "sketch", "negative", "mirror"]
+assert fx_chip("none").isChecked() and not page.fx_amount.isEnabled()
+last.edit.pixelate = 0
+fx_chip("sketch").click()
+assert last.edit.fx == "sketch" and last.edit.has_visual and page.fx_amount.isEnabled()
+page.fx_amount.slider.setValue(80)
+assert abs(last.edit.fx_amount - 0.8) < 1e-6
+win._seek(win.project.starts()[-1] + 0.5)
+pump(lambda: pv.still.isVisible(), 60)                 # the exact picture, made by FFmpeg
+shot("13c_style")
+fx_chip("mirror").click()
+assert last.edit.fx == "mirror" and not page.fx_amount.isEnabled()
+page.fx_all.click()
+assert all(x.edit.fx == "mirror" for x in win.project.segments)
+win.undo()
+last = win.project.segments[-1]
+assert [x.edit.fx for x in win.project.segments].count("mirror") == 1 and last.edit.fx == "mirror"
+fx_chip("none").click()
+assert last.edit.fx == "none"
+last.edit.pixelate = 24
+
 # transition between the first two clips
 win._select("transition", win.project.segments[0].id)
 next(b for b in insp.transition_page.group.buttons() if b.property("key") == "fade").click()
@@ -302,6 +374,10 @@ assert asked[0] == "Export edited video" and asked[-1] == "Export complete", ask
 assert "Size of the video: about " in said["Export edited video"], said["Export edited video"]
 assert "Free space on " in said["Export edited video"]
 print("  " + said["Export edited video"].splitlines()[-2])
+ex = exports[-1]
+print("  quality:", {k: v.splitlines()[0] for k, v in ex.items() if k != "note"}, "|", ex["note"])
+assert ex["high"] != ex["small"] != ex["custom"], ex
+assert win.settings.value("export_quality") == "custom" and float(win.settings.value("export_mbps")) == 2.0
 m = probe(out5)
 print(f"edited export: {m.duration:.2f}s (project {win.project.duration:.2f}s) {m.v.codec} "
       f"{m.v.width}x{m.v.height} rot={m.v.rotation} audio={[a.codec for a in m.audio]}")
@@ -387,7 +463,82 @@ if insv.exists():
     except PermissionError:
         pass
 
-for f in (out5, photo, music, proj):
+# --- a few clips shown the other way round than the rest: one note, rotate them all at once ---
+win.preview.set_project(win.project)
+win.dirty = False
+win.start_empty(add=False)
+assert not win.orient_bar.isVisible()
+odd = []
+for i, size in enumerate(("640x360", "640x360", "360x640", "640x360")):
+    f = shots / f"orient_{i}.mp4"
+    subprocess.run([ff.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", f"testsrc2=size={size}:rate=30:duration=1", "-c:v", "libx264", "-preset", "veryfast",
+                    "-pix_fmt", "yuv420p", str(f)], check=True)
+    odd.append(f)
+win.add_paths(odd, ("end",), sort=False)
+pump(lambda: not win._batches and len(win.project.segments) == 4, 60)
+assert win.orient_bar.isVisible(), "the note about the portrait clip"
+print("  " + win.orient_label.text())
+assert "1 of 4 clips is portrait while the rest are landscape: orient_2.mp4" in win.orient_label.text()
+shot("23_rotation_note")
+tall = win.project.segments[2]
+win.orient_show_next()
+assert win.sel == ("segment", tall.id)
+win.orient_rotate(90)
+assert tall.edit.rotate == 90 and [x.edit.rotate for x in win.project.segments].count(0) == 3
+win.undo()
+assert win.project.segments[2].edit.rotate == 0
+win.orient_rotate(-90)
+assert win.project.segments[2].edit.rotate == 270
+win.orient_dismiss()
+assert not win.orient_bar.isVisible()
+win._check_orientation()                      # already turned upright: nothing more to say
+assert not win.orient_bar.isVisible()
+
+# ----------------------------------------------------------- AI upscale
+from lossless_studio import upscale  # noqa: E402
+
+seg = win.project.segments[0]
+dlg = mw_dialogs.UpscaleDialog(win, seg.clip, seg.src_in, seg.src_out)
+dlg.show()
+w0, h0 = seg.clip.v.display_size
+labels = [b.text() for b in dlg.factors.buttons()]
+assert f"{w0 * 2} × {h0 * 2}" in labels[0] and f"{w0 * 4} × {h0 * 4}" in labels[1], labels
+assert dlg.factor() == 2 and dlg.model() == "fast" and dlg.go.isEnabled()
+assert dlg.output().name == "orient_0_upscaled_2x.mp4" and str(dlg.output()) in dlg.out_label.text()
+fast = dlg.estimate()
+dlg.models.buttons()[1].click()
+dlg.factors.buttons()[1].click()
+assert dlg.model() == "detailed" and dlg.factor() == 4 and dlg.estimate() > fast * 5
+assert dlg.output().name == "orient_0_upscaled_4x.mp4" and "roughly" in dlg.time.text()
+shot("24_ai_upscale", dlg)
+dlg.close()
+assert win.upscale_btn.isVisible()
+up_out = shots / "orient_0_upscaled_2x.mp4"
+up_out.unlink(missing_ok=True)
+if upscale.available():
+    mw.ask_upscale = lambda parent, clip, a, b: (2, "fast", up_out)
+    before, n_lib = seg.clip.path, len(win.library)
+    win.upscale_selected(seg.id)
+    assert win.merge_thread is not None, "the upscale runs in the background"
+    pump(lambda: win.merge_thread is None and win.project.segments[0].clip.path == up_out, 180)
+    seg = win.project.segments[0]
+    assert seg.clip.v.display_size == (w0 * 2, h0 * 2), seg.clip.v.display_size
+    assert abs(seg.length - 1.0) < 0.15 and not seg.trimmed and len(win.library) == n_lib + 1
+    assert before.exists() and "Upscaled 2×" in win.preview.message.text()
+    print(f"  upscaled {before.name} to {seg.clip.v.width}x{seg.clip.v.height} on {upscale.last_device}")
+    win.undo()                                # one step back: the original clip again
+    assert win.project.segments[0].clip.path == before
+    odd.append(up_out)
+else:
+    print("  (no upscaler here: only the dialog was checked)")
+win.dirty = False
+win.preview.shutdown()
+pump(lambda: True, 0.5)
+for k, v in kept.items():
+    win.settings.remove(k) if v is None else win.settings.setValue(k, v)
+
+for f in (out5, photo, music, proj, *odd):
     try:
         f.unlink(missing_ok=True)
     except PermissionError:
