@@ -28,7 +28,7 @@ Read this first when picking the work up on another computer. The app itself is 
   the iPhone can only hold its preset below a size with `fileLengthLimit`), and a dialog when a
   few added clips lie the other way than the rest (`turnedOtherWay`). Android: engine and UI
   tests pass on the emulator (`integration_test/engine_test.dart`, `ui_test.dart`).
-* Version 1.3.0 (2026-12-28, in the code, **not sent to any store**): export as an animated GIF
+* Version 1.3.0 (2026-12-28; iPhone build 10 submitted for App Review with automatic release, 1.2.0 is live on the App Store; **Android not sent to Play**): export as an animated GIF
   (issue #5). `lib/gif_export.dart` runs it in three steps: the engine renders the edit as a small
   video inside the app (`export` with `toFile`; Android forces H.264 SDR), the frames are read
   back as RGBA (`frame`: `FrameReader` in `Tools.kt` and in `Media.swift`) and packed by the

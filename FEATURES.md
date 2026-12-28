@@ -11,7 +11,7 @@ Last updated: 2026-12-28.
 | App | Version | Status |
 |---|---|---|
 | Windows | 1.8.1 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. 1.8.0 and 1.8.1 (2026-12-08) added pixelate, styles, export quality, AI upscaling and the note about clips that need rotating. Export as an animated GIF is in the code (1.9.0) and not released yet. |
-| iPhone | 1.1.0 | On the App Store. Version 1.2.0 (pixelate, styles, export quality, the note about clips that need rotating) was submitted for review on 2026-12-08 and is released automatically when approved. Export as an animated GIF is in the code (1.3.0) and not in a store build yet. |
+| iPhone | 1.2.0 | On the App Store (pixelate, styles, export quality, the note about clips that need rotating). Version 1.3.0 (export as an animated GIF) was submitted for review on 2026-12-28 and is released automatically when approved. |
 | Android | 1.0.0 | Closed test on Google Play. Production needs 12 testers for 14 days. Version 1.1.0 was sent to the closed test on 2026-12-05 (in Google's review). Version 1.2.0 is built but held back: no new Android build goes to Play until Google has approved what is there. |
 
 ## What the apps can do
