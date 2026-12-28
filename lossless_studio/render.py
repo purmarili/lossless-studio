@@ -1625,6 +1625,90 @@ def render_project(project: Project, output: Path, on_progress: ProgressFn, canc
         _remove_quietly(parts_dir)
 
 
+# --------------------------------------------------------------------------- #
+# Animated GIF
+# --------------------------------------------------------------------------- #
+GIF_WIDTHS = (240, 320, 480, 640)
+GIF_RATES = (10, 15, 20, 25)
+GIF_MAX_FRAMES = 3000       # more is not offered: the file and the waiting time get out of hand
+GIF_VIDEO_SHARE = 0.6       # of the progress bar: rendering the video the GIF is made from
+
+
+def gif_size(width: int, canvas_w: int, canvas_h: int) -> tuple[int, int]:
+    """GIF size for *width* on a canvas (never larger than the canvas)."""
+    w = max(2, min(int(width), canvas_w))
+    return w, max(2, round(w * canvas_h / canvas_w))
+
+
+def gif_width_choices(canvas_w: int) -> list[int]:
+    """The preset widths that fit, or the canvas's own width when it is smaller than all."""
+    fit = [w for w in GIF_WIDTHS if w <= canvas_w]
+    return fit or [canvas_w]
+
+
+def gif_frame_count(duration: float, fps: int) -> int:
+    return max(1, round(duration * fps))
+
+
+def estimate_gif_bytes(w: int, h: int, frames: int) -> int:
+    """A rough guess: a still scene is far smaller, a busy one can be bigger."""
+    return round(w * h * frames * 0.3) + 1024
+
+
+def gif_args(src: Clip, dst: Path, w: int, h: int, fps: int, loop: bool) -> list[str]:
+    """FFmpeg arguments that turn the video *src* into a GIF. The 256 colours are chosen from
+    the video itself; missing colours are mixed with an ordered (Bayer) pattern, which sits
+    still from frame to frame, and only what changes between frames is stored."""
+    f = _tonemap(src) if src.v.color_transfer in HDR_TRANSFERS else []
+    f += [f"fps={fps}", f"scale={w}:{h}:flags=lanczos", "setsar=1"]
+    graph = (f"[0:v:0]{','.join(f)},split[a][b];[a]palettegen=stats_mode=full[p];"
+             "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle[out]")
+    # -reinit_filter 0: an export joins copied and re-encoded parts whose frames can differ in
+    # small print (where the colour samples sit). FFmpeg would start the filters again there,
+    # and the palette, with it the GIF, would hold only the last part.
+    return ["-y", "-reinit_filter", "0", "-i", str(src.path), "-filter_complex", graph, "-map", "[out]", "-an",
+            "-loop", "0" if loop else "-1", "-f", "gif", str(dst)]
+
+
+def render_gif(project: Project, output: Path, on_progress: ProgressFn, cancel: threading.Event,
+               texts: dict[str, TextRender] | None = None, target: Target | None = None,
+               width: int = 480, fps: int = 15, loop: bool = True) -> MergeResult:
+    """Export *project* as an animated GIF: the edit is rendered as a video next to *output*
+    (exactly what a video export gives), turned into a GIF, and the video is removed."""
+    import secrets
+    from .merger import run_ffmpeg
+    output = Path(output)
+    target = target or make_target(project)
+    w, h = gif_size(width, target.width, target.height)
+    video = output.with_name(f".{output.stem}.gif-video-{secrets.token_hex(4)}{target.ext}")
+    tmp = _temp_output(output)
+    try:
+        render_project(project, video,
+                       lambda f, s, status: on_progress(f * GIF_VIDEO_SHARE, s, status), cancel, texts, target)
+        clip = probe(video)
+        if clip.error or clip.v is None:
+            raise MergeError(f"The video for the GIF could not be read: {clip.error or 'no picture'}")
+        run_ffmpeg(gif_args(clip, tmp, w, h, fps, loop), clip.duration,
+                   lambda f, s: on_progress(GIF_VIDEO_SHARE + f * (1 - GIF_VIDEO_SHARE), s, "Making the GIF"),
+                   cancel)
+        if not tmp.exists() or tmp.stat().st_size < 32 or tmp.read_bytes()[:6] not in (b"GIF89a", b"GIF87a"):
+            raise MergeError("The GIF could not be written. No file was saved.")
+        made = probe(tmp)
+        if made.error or abs(made.duration - clip.duration) > max(0.5, clip.duration * 0.02):
+            raise MergeError(f"The GIF came out {made.duration:.1f} s long instead of {clip.duration:.1f} s. "
+                             "No file was saved.")
+        import os
+        os.replace(tmp, output)   # the destination was confirmed by the user beforehand
+        notes = [f"Animated GIF, {w}×{h}, {fps} frames per second, "
+                 f"{'repeats forever' if loop else 'plays once'}. No sound."]
+        return MergeResult(output, clip.duration, output.stat().st_size, False, notes)
+    except BaseException:
+        _remove_quietly(tmp)
+        raise
+    finally:
+        _remove_quietly(video)
+
+
 def _bad_boundaries(joined: Path, parts: list[Part], files: list[Path], durs: list[float]) -> list[int]:
     """Indexes of copied parts that follow a rendered part and don't decode
     bit-exact in the joined file (first frames compared)."""

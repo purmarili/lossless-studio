@@ -184,6 +184,23 @@ hundreds of files. It cannot see a picture that was filmed sideways.
 
 **Frame shape** can turn the video into 9:16 (Reels, TikTok, Shorts), 1:1 or 4:5. Clips are cropped to fill the frame without being enlarged, so 4K landscape becomes 1216×2160 vertical. Combine it with 1080p to get the standard 1080×1920.
 
+### Animated GIF
+
+In the export dialog, **Format → Animated GIF** saves the edit as a `.gif` instead of a video:
+everything you did (cuts, speed, colour, text, effects, transitions, frame shape) is in it, the
+sound is not. You choose:
+
+- **Size**: 240, 320, 480 or 640 pixels wide (never larger than the video; the height follows its shape).
+- **Frames per second**: 10, 15, 20 or 25.
+- **Repeats forever** or **Plays once**.
+
+A GIF can show only 256 colours, so they are chosen from your video and the colours in between
+are mixed with a fine pattern that stays still from frame to frame; only what changes between
+frames is stored. HDR footage is converted to normal colours. GIFs get large quickly: the dialog
+shows a rough size (it depends a lot on how busy the picture is), warns when the video is long
+for a GIF, and does not offer more than 3,000 frames. For anything longer than a few seconds,
+*720p — small file* gives a far smaller file with a better picture.
+
 ### Quality and bit rate
 
 The export dialog has a **Quality** choice for the parts that are re-encoded: *Smaller file*,

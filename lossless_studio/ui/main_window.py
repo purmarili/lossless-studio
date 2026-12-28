@@ -1904,12 +1904,27 @@ class MainWindow(QMainWindow):
             render.set_quality(tgt, q, m)
             return self._space_text(render.estimate_size(project, tgt), folder)
 
+        def setting(key, default, kind):
+            try:
+                return kind(self.settings.value(key, default))
+            except (TypeError, ValueError):
+                return default
+
+        gif = {"canvas": (tgt.width, tgt.height), "duration": project.duration,
+               "format": str(self.settings.value("export_format", "video")),
+               "width": setting("gif_width", 480, int), "fps": setting("gif_fps", 15, int),
+               "loop": str(self.settings.value("gif_loop", "true")).lower() != "false",
+               "space": lambda size, folder=folder: self._space_text(size, folder)}
         choice = ask_export(self, text, quality, mbps or round(render.encode_bitrate(tgt, fps) / 1e6, 1), limit,
                             render.source_bitrate(project, tgt) / 1e6,
                             f"{tgt.width}×{tgt.height} {codec_label(tgt.codec)} at {fps:.3g} fps",
-                            applies, applies and tgt.allow_copy, size_text)
+                            applies, applies and tgt.allow_copy, size_text, gif=gif)
         if choice is None:
             return
+        if isinstance(choice, dict):
+            self._export_gif(project, tgt, choice)
+            return
+        self.settings.setValue("export_format", "video")
         quality, mbps = choice
         if applies:
             self.settings.setValue("export_quality", quality)
@@ -1929,6 +1944,59 @@ class MainWindow(QMainWindow):
             return render.render_project(project, out, cb, cancel, texts, tgt)
 
         self._run_merge(clips, out, None, None, job=job)
+
+    def _export_gif(self, project, tgt, choice: dict):
+        """Exports *project* as an animated GIF with the width, frame rate and repeat chosen."""
+        self.settings.setValue("export_format", "gif")
+        self.settings.setValue("gif_width", choice["width"])
+        self.settings.setValue("gif_fps", choice["fps"])
+        self.settings.setValue("gif_loop", "true" if choice["loop"] else "false")
+        clips = [s.clip for s in project.segments]
+        out = self._ask_gif_output(clips)
+        if out is None:
+            return
+        # The GIF is made from a video of the edit, written next to it and removed afterwards.
+        render.set_quality(tgt, DEFAULT_QUALITY, 0)
+        w, h = render.gif_size(choice["width"], tgt.width, tgt.height)
+        frames = render.gif_frame_count(project.duration, choice["fps"])
+        need = render.estimate_size(project, tgt) * EXPORT_SPACE + render.estimate_gif_bytes(w, h, frames) * 2
+        if not self._check_space([], out, 1.0, need):
+            return
+        texts = {t.id: text_render(t, tgt.width, tgt.height) for t in project.texts if t.active}
+
+        def job(cb, cancel, project=project, out=out, texts=texts, tgt=tgt, choice=choice):
+            return render.render_gif(project, out, cb, cancel, texts, tgt,
+                                     width=choice["width"], fps=choice["fps"], loop=choice["loop"])
+
+        self._run_merge(clips, out, None, None, job=job)
+
+    def _ask_gif_output(self, clips: list[Clip]) -> Path | None:
+        first = next((c for c in clips if not c.is_image), clips[0])
+        stamp = first.recorded.astimezone().strftime("%Y-%m-%d %H-%M") if first.recorded else "video"
+        folder = self.folder or first.folder
+        suggestion = folder / f"{folder.name} – edited {stamp}.gif"
+        while True:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Save GIF as", str(suggestion), "Animated GIF (*.gif)", "Animated GIF (*.gif)",
+                QFileDialog.Option.DontConfirmOverwrite)
+            if not path:
+                return None
+            out = Path(path)
+            if out.suffix.lower() != ".gif":
+                out = out.with_name(out.name + ".gif")
+            suggestion = out
+            if _norm(out) in {_norm(c.path) for c in clips}:
+                inform(self, "Choose a different name",
+                       "The GIF can't replace one of the files it is made from.")
+                continue
+            if out.exists():
+                choice = ask(self, "File already exists",
+                             f"“{out.name}” already exists in this folder.\n\nDo you want to replace it? "
+                             "The existing file is only replaced after the export finishes successfully.",
+                             [("back", "Choose another name", "normal"), ("replace", "Replace", "danger")])
+                if choice != "replace":
+                    continue
+            return out
 
     def _ask_output(self, clips: list[Clip], lossless: bool, default_ext: str | None = None,
                     export: bool = False) -> Path | None:

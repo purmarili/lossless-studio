@@ -615,6 +615,99 @@ class RenderTests(unittest.TestCase):
         self.assertAlmostEqual(render.source_bitrate(both, t2), clip.size * 8 / clip.duration, delta=1)
         self.assertEqual(render.export_fps(both, t2), 30.0)
 
+    def test_gif_export(self):
+        self.assertEqual(render.gif_size(480, 1920, 1080), (480, 270))
+        self.assertEqual(render.gif_size(480, 1080, 1920), (480, 853))
+        self.assertEqual(render.gif_size(640, 300, 200), (300, 200))        # never larger than the picture
+        self.assertEqual(render.gif_width_choices(1920), [240, 320, 480, 640])
+        self.assertEqual(render.gif_width_choices(400), [240, 320])
+        self.assertEqual(render.gif_width_choices(160), [160])
+        self.assertEqual(render.gif_frame_count(2.0, 15), 30)
+        self.assertEqual(render.gif_frame_count(0.01, 10), 1)
+        self.assertGreater(render.estimate_gif_bytes(480, 270, 60), render.estimate_gif_bytes(240, 135, 60))
+
+        def gif(project, name, **kw):
+            out = self.out / name
+            calls = []
+            res = render.render_gif(project, out, lambda f, s, st: calls.append((f, st)), threading.Event(), **kw)
+            self.assertEqual(res.output, out)
+            self.assertEqual(res.size, out.stat().st_size)
+            self.assertFalse(res.lossless)
+            self.assertFalse([p for p in self.out.iterdir() if p.name.startswith(".")], "temp files left")
+            fr = [f for f, _ in calls]
+            self.assertTrue(all(0 <= f <= 1.0001 for f in fr))
+            self.assertEqual(fr, sorted(fr), "progress went backwards")
+            self.assertEqual(calls[-1][1], "Making the GIF")
+            self.assertGreater(fr[-1], 0.99)
+            data = out.read_bytes()
+            self.assertEqual(data[:6], b"GIF89a")
+            self.assertEqual(data[-1], 0x3B)
+            info = subprocess.run([ff.ffprobe_path(), "-v", "error", "-count_frames", "-select_streams", "v:0",
+                                   "-show_entries", "stream=width,height,nb_read_frames:format=duration",
+                                   "-of", "default=nw=1", str(out)], capture_output=True, text=True, check=True)
+            vals = dict(line.split("=") for line in info.stdout.split())
+            return res, data, vals
+
+        def bars(path):
+            """The first frame's colours in eight columns."""
+            raw = subprocess.run([ff.ffmpeg_path(), "-v", "error", "-i", str(path), "-frames:v", "1", "-vf",
+                                  "format=rgb24,crop=iw:8:0:ih*0.6,scale=8:1:flags=area", "-f", "rawvideo",
+                                  "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+            return [tuple(raw[i:i + 3]) for i in range(0, 24, 3)]
+
+        # Two seconds of an edited clip with a caption and a style, 320 wide, 10 frames a second.
+        seg = Segment(self.clips["h264"])                      # 640x360
+        seg.edit.end = 2.0
+        seg.edit.fx = "poster"
+        project = Project([seg])
+        project.texts.append(TextItem(text="GIF", start=0.0, duration=2.0))
+        texts = {t.id: _text(640, 360) for t in project.texts}
+        res, data, vals = gif(project, "edit.gif", texts=texts, width=320, fps=10, loop=True)
+        self.assertEqual((vals["width"], vals["height"]), ("320", "180"))
+        self.assertEqual(int(vals["nb_read_frames"]), 20)
+        self.assertAlmostEqual(float(vals["duration"]), 2.0, delta=0.11)
+        self.assertIn(b"NETSCAPE2.0", data)                     # repeats forever
+        self.assertIn("repeats forever", res.notes[0])
+        self.assertIn("320×180", res.notes[0])
+        # the caption (a red box over most of the picture in these tests) is in the GIF
+        self.assertTrue(all(r > 150 and g < 90 and b < 90 for r, g, b in bars(self.out / "edit.gif")),
+                        bars(self.out / "edit.gif"))
+
+        # Plays once, at the picture's own width when the width asked for is larger; twice as fast.
+        fast = Segment(self.clips["h264b"])                    # 4 s
+        fast.edit.speed = 2.0
+        res, data, vals = gif(Project([fast]), "once.gif", width=2000, fps=15, loop=False)
+        self.assertEqual((vals["width"], vals["height"]), ("640", "360"))
+        self.assertEqual(int(vals["nb_read_frames"]), 30)
+        self.assertNotIn(b"NETSCAPE2.0", data)                  # no loop block: plays once
+        self.assertIn("plays once", res.notes[0])
+        # the picture is the clip's own: the colour bars of the test picture, not black or grey
+        cells = bars(self.out / "once.gif")
+        self.assertGreater(len({(r > 128, g > 128, b > 128) for r, g, b in cells}), 3, cells)
+
+        # HDR portrait footage: upright, and in normal colours (bright, not washed-out grey).
+        res, data, vals = gif(Project([Segment(self.clips["hlg"])]), "hdr.gif", width=240, fps=10, loop=True)
+        self.assertEqual((vals["width"], vals["height"]), ("240", "427"))
+        pix = subprocess.run([ff.ffmpeg_path(), "-v", "error", "-i", str(self.out / "hdr.gif"), "-frames:v", "1",
+                              "-vf", "scale=1:8:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                             capture_output=True, check=True).stdout
+        self.assertGreater(max(pix) - min(pix), 150, list(pix))
+
+        # Cancelling leaves nothing behind, and an existing file is kept.
+        keep = self.out / "keep.gif"
+        keep.write_bytes(b"old")
+        cancel = threading.Event()
+
+        def stop(f, s, st):
+            if f > 0.7:
+                cancel.set()
+
+        with self.assertRaises(render.Cancelled):
+            render.render_gif(Project([Segment(self.clips["h264"])]), keep, stop, cancel, width=640, fps=25)
+        self.assertEqual(keep.read_bytes(), b"old")
+        keep.unlink()
+        self.assertFalse([p for p in self.out.iterdir() if p.name.startswith(".")], "temp files left")
+
     def test_orientation_outliers(self):
         from types import SimpleNamespace as NS
         from lossless_studio.project import orientation_outliers

@@ -4,14 +4,14 @@ What each app can do today, what is missing, and what could come next. Details o
 features work are in [README.md](README.md) (Windows) and [mobile/README.md](mobile/README.md)
 (phones).
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-28.
 
 ## Where each app is
 
 | App | Version | Status |
 |---|---|---|
-| Windows | 1.8.1 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. 1.8.0 and 1.8.1 (2026-12-08) added pixelate, styles, export quality, AI upscaling and the note about clips that need rotating. |
-| iPhone | 1.1.0 | On the App Store. Version 1.2.0 (pixelate, styles, export quality, the note about clips that need rotating) was submitted for review on 2026-12-08 and is released automatically when approved. |
+| Windows | 1.8.1 | Download on the [Releases page](https://github.com/purmarili/lossless-studio/releases). Not code-signed, so SmartScreen warns on first start. 1.8.0 and 1.8.1 (2026-12-08) added pixelate, styles, export quality, AI upscaling and the note about clips that need rotating. Export as an animated GIF is in the code (1.9.0) and not released yet. |
+| iPhone | 1.1.0 | On the App Store. Version 1.2.0 (pixelate, styles, export quality, the note about clips that need rotating) was submitted for review on 2026-12-08 and is released automatically when approved. Export as an animated GIF is in the code (1.3.0) and not in a store build yet. |
 | Android | 1.0.0 | Closed test on Google Play. Production needs 12 testers for 14 days. Version 1.1.0 was sent to the closed test on 2026-12-05 (in Google's review). Version 1.2.0 is built but held back: no new Android build goes to Play until Google has approved what is there. |
 
 ## What the apps can do
@@ -28,6 +28,7 @@ Last updated: 2026-12-08.
 | Join clips that differ (frame rate, rotation, codec headers) | ✅ | ❌ | ❌ | Phones re-encode when clips differ |
 | HDR kept when re-encoding | ✅ | ➖ | ❌ | Android: when the phone has an HDR encoder. iPhone: converted to standard range. Lossless exports keep HDR everywhere |
 | Export sizes | Original, 4K HEVC, 1080p, 720p | Original, 4K, 1080p, 720p | Original, 4K, 1080p, 720p | |
+| Export as an animated GIF | ✅ | ✅ | ✅ | The whole edit, without sound. You choose the size (240 to 640 wide), 10 to 25 frames per second, and whether it repeats. Colours are chosen from the video. Phones save it to the gallery / Photos; at most 3,000 frames |
 | Frame shapes (9:16, 1:1, 4:5 …), black or blurred background | ✅ | ✅ | ✅ | |
 | Says before export what is copied and what is re-encoded | ✅ | ✅ | ✅ | |
 | Shows the expected size and the free space before export | ✅ | ✅ | ✅ | An estimate ("about"); warns when it may not fit |

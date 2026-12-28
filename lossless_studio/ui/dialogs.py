@@ -332,9 +332,19 @@ class ExportDialog(QDialog):
         "high": "Tuned for this export format: it looks like the original.",
     }
 
+    GIF_TEXT = ("The edit is turned into an animated GIF: cuts, speed, colour, text, effects and "
+                "transitions exactly as in the video, without sound.\n\n"
+                "A GIF has at most 256 colours. They are chosen from your video, and colours in "
+                "between are mixed with a fine pattern. Only what changes between frames is stored.")
+
     def __init__(self, parent, text: str, quality: str, mbps: float, limit: float, source: float,
-                 what: str, applies: bool, partly: bool, size_text):
+                 what: str, applies: bool, partly: bool, size_text, gif: dict | None = None):
+        """*gif*: offers "Animated GIF" as a format. Keys: canvas (w, h), duration (seconds),
+        width, fps, loop and format ("video" | "gif") as chosen last time, and space, a
+        function that turns a size in bytes into the lines about size and free space."""
         super().__init__(parent)
+        self.gif = gif
+        self._shown_gif = False
         self.setWindowTitle("Export edited video")
         self.setMinimumWidth(580)
         self.limit, self.source, self.what = limit, source, what
@@ -347,14 +357,64 @@ class ExportDialog(QDialog):
         t.setObjectName("dialogTitle")
         lay.addWidget(t)
         self.text = text
-        body = QLabel(text)
+        self.format = QComboBox()
+        self.format.addItem("Video", "video")
+        if gif:
+            self.format.addItem("Animated GIF", "gif")
+            row = QHBoxLayout()
+            head = QLabel("Format")
+            head.setObjectName("issueTitle")
+            row.addWidget(head)
+            row.addWidget(self.format)
+            row.addStretch(1)
+            lay.addLayout(row)
+            self.format.setCurrentIndex(max(0, self.format.findData(gif.get("format", "video"))))
+        body = self.body = QLabel(text)
         body.setWordWrap(True)
         body.setObjectName("muted")
         body.setTextFormat(Qt.TextFormat.PlainText)
         body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(body)
 
-        frame = QFrame()
+        self.gif_frame = QFrame()
+        self.gif_frame.setObjectName("panel")
+        gl = QVBoxLayout(self.gif_frame)
+        gl.setContentsMargins(14, 10, 14, 12)
+        gl.setSpacing(8)
+        row = QHBoxLayout()
+        self.gif_width, self.gif_fps, self.gif_loop = QComboBox(), QComboBox(), QComboBox()
+        if gif:
+            from .. import render
+            cw, ch = gif["canvas"]
+            choices = render.gif_width_choices(cw)
+            for w in choices:
+                gw, gh = render.gif_size(w, cw, ch)
+                self.gif_width.addItem(f"{gw} × {gh}", w)
+            nearest = min(choices, key=lambda w: abs(w - int(gif.get("width", 480))))
+            self.gif_width.setCurrentIndex(self.gif_width.findData(nearest))
+            for r in render.GIF_RATES:
+                self.gif_fps.addItem(f"{r} frames per second", r)
+            self.gif_fps.setCurrentIndex(max(0, self.gif_fps.findData(int(gif.get("fps", 15)))))
+            self.gif_loop.addItem("Repeats forever", True)
+            self.gif_loop.addItem("Plays once", False)
+            self.gif_loop.setCurrentIndex(0 if gif.get("loop", True) else 1)
+        for label, box in (("Size", self.gif_width), ("", self.gif_fps), ("", self.gif_loop)):
+            if label:
+                head = QLabel(label)
+                head.setObjectName("issueTitle")
+                row.addWidget(head)
+            row.addWidget(box)
+            box.currentIndexChanged.connect(self._show)
+        row.addStretch(1)
+        gl.addLayout(row)
+        self.gif_note = QLabel("")
+        self.gif_note.setWordWrap(True)
+        self.gif_note.setObjectName("issueText")
+        self.gif_note.setTextFormat(Qt.TextFormat.PlainText)
+        gl.addWidget(self.gif_note)
+        lay.addWidget(self.gif_frame)
+
+        frame = self.quality_frame = QFrame()
         frame.setObjectName("panel")
         fl = QVBoxLayout(frame)
         fl.setContentsMargins(14, 10, 14, 12)
@@ -399,7 +459,7 @@ class ExportDialog(QDialog):
         row.addStretch(1)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
-        go = QPushButton("Choose file and export…")
+        go = self.go = QPushButton("Choose file and export…")
         go.setObjectName("primary")
         go.setDefault(True)
         go.clicked.connect(self._accept)
@@ -409,7 +469,45 @@ class ExportDialog(QDialog):
         lay.addLayout(row)
         self.quality.currentIndexChanged.connect(self._show)
         self.mbps.valueChanged.connect(self._show)
+        self.format.currentIndexChanged.connect(self._show)
         self._show()
+
+    def is_gif(self) -> bool:
+        return bool(self.gif) and self.format.currentData() == "gif"
+
+    def gif_choice(self) -> dict:
+        """{"gif": True, width, fps, loop} as chosen in the GIF panel."""
+        return {"gif": True, "width": int(self.gif_width.currentData()), "fps": int(self.gif_fps.currentData()),
+                "loop": bool(self.gif_loop.currentData())}
+
+    def gif_frames(self) -> int:
+        from .. import render
+        return render.gif_frame_count(self.gif["duration"], self.gif_choice()["fps"])
+
+    def gif_bytes(self) -> int:
+        from .. import render
+        c = self.gif_choice()
+        w, h = render.gif_size(c["width"], *self.gif["canvas"])
+        return render.estimate_gif_bytes(w, h, self.gif_frames())
+
+    def gif_note_text(self) -> str:
+        from .. import render
+        frames, size = self.gif_frames(), self.gif_bytes()
+        if frames > render.GIF_MAX_FRAMES:
+            return (f"⚠ Too long for a GIF: {frames:,} frames, and {render.GIF_MAX_FRAMES:,} is the most. "
+                    "Shorten the video, choose fewer frames per second, or export a video.")
+        text = f"{frames:,} frames."
+        if frames > 450 or size > 40_000_000:
+            text += (" ⚠ GIFs get big quickly. For a video this long, a smaller size, fewer frames per "
+                     "second or a normal video is the better choice.")
+        return text
+
+    def gif_size_text(self) -> str:
+        size = self.gif_bytes()
+        space = self.gif.get("space")
+        text = space(size) if space else ""
+        return ("The size of a GIF can only be guessed: a calm picture gives a much smaller file, "
+                "a busy one a bigger one.\n" + text.replace("Size of the video: about", "Size of the GIF: roughly"))
 
     def result_choice(self) -> tuple[str, float]:
         key = self.quality.currentData() if self.applies else "high"
@@ -433,13 +531,28 @@ class ExportDialog(QDialog):
         return text
 
     def _show(self, *_):
-        key, mbps = self.result_choice()
-        self.mbps.setVisible(self.applies and key == "custom")
-        self.note.setText(self.note_text())
-        self.size.setText(self.size_text(key, mbps))
+        gif = self.is_gif()
+        self.gif_frame.setVisible(gif)
+        self.quality_frame.setVisible(not gif)
+        self.body.setText(self.GIF_TEXT if gif else self.text)
+        if gif:
+            from .. import render
+            self.gif_note.setText(self.gif_note_text())
+            self.size.setText(self.gif_size_text())
+            self.go.setEnabled(self.gif_frames() <= render.GIF_MAX_FRAMES)
+        else:
+            self.go.setEnabled(True)
+            key, mbps = self.result_choice()
+            self.mbps.setVisible(self.applies and key == "custom")
+            self.note.setText(self.note_text())
+            self.size.setText(self.size_text(key, mbps))
+        if self.gif and gif != self._shown_gif:       # the other panel: the dialog takes its size again
+            self._shown_gif = gif
+            self.layout().activate()
+            self.adjustSize()
 
     def _accept(self):
-        self.choice = self.result_choice()
+        self.choice = self.gif_choice() if self.is_gif() else self.result_choice()
         self.accept()
 
     def exec_choice(self):
@@ -448,7 +561,8 @@ class ExportDialog(QDialog):
 
 
 def ask_export(parent, *args, **kw):
-    """(quality, megabits per second) as chosen in the export dialog, or None when cancelled."""
+    """(quality, megabits per second) as chosen in the export dialog, a dict {"gif": True,
+    width, fps, loop} when an animated GIF was chosen, or None when cancelled."""
     return ExportDialog(parent, *args, **kw).exec_choice()
 
 

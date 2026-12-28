@@ -39,11 +39,35 @@ def fake_ask(parent, title, text, buttons, issues=None, footer=None):
 exports: list[dict] = []
 
 
+gif_mode = {"on": False}
+gif_seen: dict = {}
+
+
 def fake_export(parent, *a, **kw):
     """The real export dialog, shown but not waited for: looks at it, picks a bit rate of its own."""
     dlg = mw_dialogs.ExportDialog(parent, *a, **kw)
     dlg.show()
     asked.append("Export edited video")
+    if gif_mode["on"]:
+        # Animated GIF: the quality panel gives way to size, frame rate and repeat
+        assert dlg.format.count() == 2 and not dlg.is_gif() and dlg.quality_frame.isVisible()
+        video_text = dlg.size.text()
+        dlg.format.setCurrentIndex(dlg.format.findData("gif"))
+        assert dlg.is_gif() and dlg.gif_frame.isVisible() and not dlg.quality_frame.isVisible()
+        assert "256 colours" in dlg.body.text() and "without sound" in dlg.body.text()
+        assert dlg.gif_width.count() >= 1 and dlg.gif_fps.count() == 4 and dlg.gif_loop.count() == 2
+        assert (dlg.gif_fps.currentData(), dlg.gif_loop.currentData()) == (15, True)       # the defaults
+        big = dlg.gif_size_text()
+        assert "Size of the GIF: roughly " in big and big != video_text, big
+        dlg.gif_width.setCurrentIndex(0)
+        dlg.gif_fps.setCurrentIndex(dlg.gif_fps.findData(10))
+        dlg.gif_loop.setCurrentIndex(dlg.gif_loop.findData(False))
+        assert dlg.go.isEnabled(), dlg.gif_note.text()
+        shot("16_export_gif", dlg)
+        gif_seen.update(note=dlg.gif_note.text(), size=dlg.size.text(), width=dlg.gif_width.currentText(), big=big)
+        choice = dlg.gif_choice()
+        dlg.close()
+        return choice
     high = dlg.size.text()
     said["Export edited video"] = dlg.text + "\n\n" + high
     assert dlg.quality.isEnabled() and dlg.quality.currentData() == "high" and not dlg.mbps.isVisible()
@@ -67,7 +91,8 @@ app = QApplication(sys.argv)
 app.setStyle("Fusion")
 app.setStyleSheet(theme.STYLESHEET)
 win = mw.MainWindow()
-kept = {k: win.settings.value(k) for k in ("export_quality", "export_mbps")}     # put back at the end
+kept = {k: win.settings.value(k) for k in ("export_quality", "export_mbps", "export_format", "gif_width",
+                                           "gif_fps", "gif_loop")}      # put back at the end
 for k in kept:
     win.settings.remove(k)
 win.resize(1440, 900)
@@ -448,6 +473,28 @@ m = probe(out5)
 print(f"edited export: {m.duration:.2f}s (project {win.project.duration:.2f}s) {m.v.codec} "
       f"{m.v.width}x{m.v.height} rot={m.v.rotation} audio={[a.codec for a in m.audio]}")
 assert abs(m.duration - win.project.duration) < 0.2
+
+# the same edit as an animated GIF
+gif_out = shots / "edited.gif"
+gif_out.unlink(missing_ok=True)
+QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (str(gif_out.with_suffix("")), ""))   # no extension typed
+asked.clear()
+gif_mode["on"] = True
+win.start_merge()
+pump(lambda: win.merge_thread is None, 900)
+gif_mode["on"] = False
+assert asked[0] == "Export edited video" and asked[-1] == "Export complete", asked
+assert "Animated GIF" in said["Export complete"] and "plays once" in said["Export complete"], said["Export complete"]
+data = gif_out.read_bytes()
+assert data[:6] == b"GIF89a" and data[-1] == 0x3B and b"NETSCAPE2.0" not in data
+g = probe(gif_out)
+print(f"gif export: {g.duration:.2f}s {g.v.width}x{g.v.height} {len(data) / 1e6:.1f} MB | "
+      f"{gif_seen['width']} | {gif_seen['note']} | {gif_seen['size'].splitlines()[1]}")
+assert abs(g.duration - win.project.duration) < 0.3, (g.duration, win.project.duration)
+assert not [p for p in shots.iterdir() if p.name.startswith(".")], "temp files left"
+assert (win.settings.value("export_format"), int(win.settings.value("gif_fps"))) == ("gif", 10)
+assert win.settings.value("export_quality") == "custom"      # the video choices are kept
+win.settings.setValue("export_format", "video")
 win.preview.shutdown()                       # release the preview's open files
 pump(lambda: True, 0.5)
 
@@ -604,7 +651,7 @@ pump(lambda: True, 0.5)
 for k, v in kept.items():
     win.settings.remove(k) if v is None else win.settings.setValue(k, v)
 
-for f in (out5, photo, music, proj, *odd):
+for f in (out5, gif_out, photo, music, proj, *odd):
     try:
         f.unlink(missing_ok=True)
     except PermissionError:
