@@ -258,6 +258,8 @@ class Exporter(
     private val onProgress: (Double) -> Unit,
     private val onDone: (File, String) -> Unit,   // file, mode description
     private val onError: (String) -> Unit,
+    /** Always standard range and H.264: for a video that a GIF is made from. */
+    private val forceSdr: Boolean = false,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
@@ -277,7 +279,7 @@ class Exporter(
             firstHdr = first?.hdr == true
             firstHevc = first?.videoMime == MimeTypes.VIDEO_H265
             sourceBitrate = first?.bitrate ?: 0
-            main.post { if (!cancelled) run(plan.mode, keepHdr = true) }
+            main.post { if (!cancelled) run(plan.mode, keepHdr = !forceSdr) }
         }.start()
     }
 
@@ -308,7 +310,7 @@ class Exporter(
                 Compositions.buildCopy(spec, transmux = false)
             }
             ExportMode.ENCODE -> {
-                builder.setVideoMimeType(if (firstHevc || firstHdr) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
+                builder.setVideoMimeType(if ((firstHevc || firstHdr) && !forceSdr) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
                 builder.setEncoderFactory(
                     DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(
                         VideoEncoderSettings.Builder().setBitrate(encodeBitrate()).build(),

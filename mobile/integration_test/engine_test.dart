@@ -16,6 +16,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:lossless_studio/engine.dart';
+import 'package:lossless_studio/gif.dart';
+import 'package:lossless_studio/gif_export.dart';
 import 'package:lossless_studio/model.dart';
 import 'package:lossless_studio/spec.dart';
 import 'package:path_provider/path_provider.dart';
@@ -247,6 +249,136 @@ void main() {
     final done = await export(p, 'it_gif');
     final out = await Engine.probe(done['uri'] as String);
     expect(out.durationMs, inInclusiveRange(4900, 5600));
+  });
+
+  /// Exports [p] as a GIF and returns the file's bytes and what the export reported.
+  Future<(Uint8List, GifResult)> makeGif(Project p, String name,
+      {required int width, required int fps, required bool loop}) async {
+    final job = await buildGifJob(p, width: width, fps: fps, loop: loop);
+    Uint8List? bytes;
+    var last = 0.0;
+    final result = await GifExport(job, (v, {bool restarted = false}) {
+      expect(v, inInclusiveRange(0.0, 1.0));
+      if (!restarted) expect(v, greaterThanOrEqualTo(last - 0.0001), reason: 'progress went backwards');
+      last = v;
+    }, onFile: (path) => bytes = File(path).readAsBytesSync())
+        .run()
+        .timeout(const Duration(minutes: 4));
+    expect(last, 1.0);
+    if (const bool.fromEnvironment('KEEP_FRAMES')) {
+      final b64 = base64Encode(bytes!);
+      for (var i = 0; i < b64.length; i += 700) {
+        // ignore: avoid_print
+        print('FRAME $name.gif ${b64.substring(i, math.min(b64.length, i + 700))}');
+      }
+    }
+    return (bytes!, result);
+  }
+
+  testWidgets('the edit is exported as an animated GIF', (_) async {
+    // Two seconds of the clip, 240 wide, 10 frames a second.
+    final p = Project(name: 'My GIF')..segments.add(Segment(video)..outMs = 2000);
+    final (bytes, result) = await makeGif(p, 'it_gif_export', width: 240, fps: 10, loop: true);
+    expect(result.bytes, bytes.length);
+    expect(result.uri, isNotEmpty);
+    expect(String.fromCharCodes(bytes.sublist(0, 6)), 'GIF89a');
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frames = [for (var i = 0; i < codec.frameCount; i++) await codec.getNextFrame()];
+    expect((frames.first.image.width, frames.first.image.height), (240, 135));
+    expect(codec.repetitionCount, -1, reason: 'repeats forever');
+    // 20 frames; fewer are stored only where the picture stood still.
+    expect(codec.frameCount, inInclusiveRange(10, 20));
+    expect(result.frames, codec.frameCount);
+    expect(frames.fold<int>(0, (a, f) => a + f.duration.inMilliseconds), 2000);
+    debugPrint('GIF: ${bytes.length} bytes, ${codec.frameCount} frames, estimate ${estimateGifBytes(240, 135, 20)}');
+
+    // The first frame shows the clip's own picture: compare coarse colours with the video.
+    final gif = (await frames.first.image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+    final (src, sw, sh) = await pixels(video.uri, gifFrameTimeMs(0, 10, 2000));
+    // The middle of each colour bar, low in the picture where nothing moves.
+    for (final (fx, fy) in const [(0.083, 0.88), (0.25, 0.88), (0.417, 0.88), (0.583, 0.88), (0.75, 0.88), (0.917, 0.88)]) {
+      List<int> mean(ByteData d, int w, int h) {
+        final sum = [0, 0, 0];
+        var n = 0;
+        for (var dy = -3; dy <= 3; dy++) {
+          for (var dx = -3; dx <= 3; dx++) {
+            final i = (((fy * h).floor() + dy) * w + (fx * w).floor() + dx) * 4;
+            for (var k = 0; k < 3; k++) {
+              sum[k] += d.getUint8(i + k);
+            }
+            n++;
+          }
+        }
+        return [for (final v in sum) v ~/ n];
+      }
+
+      final a = mean(gif, 240, 135), b = mean(src, sw, sh);
+      for (var k = 0; k < 3; k++) {
+        expect((a[k] - b[k]).abs(), lessThan(40), reason: 'colour at $fx,$fy: GIF $a, video $b');
+      }
+    }
+    // The picture moves: a later frame differs from the first one.
+    final later = (await frames.last.image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+    var changed = 0;
+    for (var i = 0; i < 240 * 135 * 4; i += 4) {
+      if ((gif.getUint8(i) - later.getUint8(i)).abs() > 24) changed++;
+    }
+    expect(changed, greaterThan(20), reason: 'the last frame looks like the first');
+  });
+
+  testWidgets('a GIF that plays once keeps effects, speed and the picture size', (_) async {
+    // Four big pixels, twice as fast, at the clip's own width.
+    final p = Project(name: 'once')
+      ..segments.add(Segment(video)
+        ..pixels = 4
+        ..speed = 2);
+    final (bytes, _) = await makeGif(p, 'it_gif_once', width: 640, fps: 15, loop: false);
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frames = [for (var i = 0; i < codec.frameCount; i++) await codec.getNextFrame()];
+    expect((frames.first.image.width, frames.first.image.height), (320, 180), reason: 'never larger than the picture');
+    expect(codec.repetitionCount, 0, reason: 'plays once');
+    expect(String.fromCharCodes(bytes).contains('NETSCAPE2.0'), isFalse);
+    final total = frames.fold<int>(0, (a, f) => a + f.duration.inMilliseconds);
+    expect(total, inInclusiveRange(1850, 2150), reason: '4 s at double speed');
+    // Each quarter of the picture is one flat colour.
+    final px = (await frames.first.image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+    for (final (cx, cy) in const [(0, 0), (1, 0), (0, 1), (1, 1)]) {
+      List<int> at(double fx, double fy) {
+        final i = (((cy + fy) / 2 * 180).floor() * 320 + ((cx + fx) / 2 * 320).floor()) * 4;
+        return [px.getUint8(i), px.getUint8(i + 1), px.getUint8(i + 2)];
+      }
+
+      final mid = at(0.5, 0.5);
+      for (final q in [at(0.2, 0.2), at(0.8, 0.2), at(0.2, 0.8), at(0.8, 0.8)]) {
+        for (var k = 0; k < 3; k++) {
+          expect((q[k] - mid[k]).abs(), lessThan(40), reason: 'quarter $cx,$cy is not one colour');
+        }
+      }
+    }
+  });
+
+  testWidgets('a GIF export can be cancelled, and the next export still works', (_) async {
+    final p = Project(name: 'cancel')..segments.add(Segment(video));
+    final job = await buildGifJob(p, width: 320, fps: 25, loop: true);
+    late GifExport ex;
+    var cancelled = false;
+    ex = GifExport(job, (v, {bool restarted = false}) {
+      // Stop while the frames are being packed.
+      if (v > 0.6 && !cancelled) {
+        cancelled = true;
+        ex.cancel();
+      }
+    });
+    await expectLater(ex.run().timeout(const Duration(minutes: 4)), throwsA(isA<GifCancelled>()));
+    expect(cancelled, isTrue);
+    // And while the video step runs.
+    final early = GifExport(job, (v, {bool restarted = false}) {});
+    final run = early.run();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await early.cancel();
+    await expectLater(run.timeout(const Duration(minutes: 1)), throwsA(isA<GifCancelled>()));
+    final done = await export(Project(name: 'after')..segments.add(Segment(video)..brightness = 0.1), 'it_after_gif');
+    expect((await Engine.probe(done['uri'] as String)).durationMs, inInclusiveRange(3700, 4300));
   });
 
   testWidgets('a pixelated clip is exported with exactly as many pixels as asked', (_) async {

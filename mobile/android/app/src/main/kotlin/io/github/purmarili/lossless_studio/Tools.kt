@@ -241,3 +241,48 @@ class VoiceRecorder(private val ctx: Context) {
         file = null
     }
 }
+
+/**
+ * Reads single frames of a video as raw RGBA, scaled to the size asked for (used to turn an
+ * exported video into a GIF). The file stays open between calls; [close] lets go of it.
+ */
+class FrameReader {
+    private var retriever: MediaMetadataRetriever? = null
+    private var open: Uri? = null
+
+    @Synchronized
+    fun rgba(ctx: Context, uri: Uri, timeMs: Long, w: Int, h: Int): ByteArray {
+        if (open != uri) {
+            close()
+            retriever = MediaMetadataRetriever().apply { setDataSource(ctx, uri) }
+            open = uri
+        }
+        val params = MediaMetadataRetriever.BitmapParams().apply { preferredConfig = Bitmap.Config.ARGB_8888 }
+        val frame = retriever!!.getFrameAtTime(timeMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST, params)
+            ?: throw IllegalStateException("Could not read the frame at $timeMs ms")
+        var b = if (frame.config == Bitmap.Config.ARGB_8888) frame else frame.copy(Bitmap.Config.ARGB_8888, false).also { frame.recycle() }
+        // Halve while the frame is more than twice too big, then scale the rest: a single big
+        // step would skip pixels and make edges crawl from frame to frame.
+        while (b.width >= w * 2 && b.height >= h * 2 && b.width % 2 == 0 && b.height % 2 == 0) {
+            val half = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+            b.recycle()
+            b = half
+        }
+        if (b.width != w || b.height != h) {
+            val exact = Bitmap.createScaledBitmap(b, w, h, true)
+            if (exact !== b) b.recycle()
+            b = exact
+        }
+        val out = java.nio.ByteBuffer.allocate(w * h * 4)
+        b.copyPixelsToBuffer(out)   // ARGB_8888 is stored as R, G, B, A
+        b.recycle()
+        return out.array()
+    }
+
+    @Synchronized
+    fun close() {
+        try { retriever?.release() } catch (_: Exception) { }
+        retriever = null
+        open = null
+    }
+}

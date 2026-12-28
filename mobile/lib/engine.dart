@@ -98,8 +98,27 @@ class Engine {
     return (r['mode'] as String, (r['reason'] ?? '') as String);
   }
 
-  static Future<void> export(String spec, String name) =>
-      _m.invokeMethod('export', {'project': spec, 'name': name});
+  /// [toFile]: the video is only a step (a GIF is made from it): it is not saved to the gallery,
+  /// 'exportDone' carries the file's URI, and the export lasts until [exportEnd].
+  static Future<void> export(String spec, String name, {bool toFile = false}) =>
+      _m.invokeMethod('export', {'project': spec, 'name': name, 'toFile': toFile});
+
+  /// One frame of a video file as raw RGBA, scaled to [w] x [h].
+  static Future<Uint8List> frame(String uri, int timeMs, int w, int h) async =>
+      (await _m.invokeMethod<Uint8List>('frame', {'uri': uri, 'timeMs': timeMs, 'w': w, 'h': h}))!;
+  static Future<void> frameClose() => _m.invokeMethod('frameClose');
+
+  /// Saves a picture file (a GIF) to the gallery or Photos. Returns what [share] and [open] take.
+  static Future<String> saveImage(String uri, String name) async =>
+      (await _m.invokeMethod<String>('saveImage', {'uri': uri, 'name': name}))!;
+
+  /// Progress of the part of an export that runs in Dart (shown in Android's notification).
+  static Future<void> exportNote(double progress) => _m.invokeMethod('exportNote', {'progress': progress});
+
+  /// Ends an export started with `toFile`: [finished] when it worked, [error] when it failed.
+  static Future<void> exportEnd({bool finished = false, String? error}) =>
+      _m.invokeMethod('exportEnd', {'finished': finished, 'error': error});
+
   /// Free storage on the phone in bytes, or -1 when it cannot be told.
   static Future<int> freeBytes() async {
     try {
@@ -111,8 +130,10 @@ class Engine {
   }
 
   static Future<void> cancelExport() => _m.invokeMethod('cancelExport');
-  static Future<void> share(String uri) => _m.invokeMethod('share', {'uri': uri});
-  static Future<void> open(String uri) => _m.invokeMethod('open', {'uri': uri});
+  static Future<void> share(String uri, {String mime = 'video/mp4'}) =>
+      _m.invokeMethod('share', {'uri': uri, 'mime': mime});
+  static Future<void> open(String uri, {String mime = 'video/mp4'}) =>
+      _m.invokeMethod('open', {'uri': uri, 'mime': mime});
 }
 
 /// Filmstrip thumbnails, cached by clip and time (rounded to [stepMs]).

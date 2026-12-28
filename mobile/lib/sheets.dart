@@ -9,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import 'editor.dart';
 import 'engine.dart';
 import 'eta.dart';
+import 'gif.dart';
+import 'gif_export.dart';
 import 'main.dart' show accent, askText;
 import 'model.dart';
 import 'spec.dart';
@@ -928,6 +930,13 @@ Future<void> showExportSheet(EditorScreenState ed) async {
   var freeBytes = -1;
   var quality = p.quality;
   var customMbps = p.customMbps;
+  var format = p.format;
+  final (canvasW, canvasH) = p.canvas('original');
+  final widths = gifWidthChoices(canvasW);
+  // The width chosen last time, or the nearest one this picture allows.
+  var gifWidth = widths.reduce((a, b) => (a - p.gifWidth).abs() <= (b - p.gifWidth).abs() ? a : b);
+  var gifFps = p.gifFps;
+  var gifLoop = p.gifLoop;
   final (hevc, sourceBitrate) = exportSource(p);
   // The iPhone's encoder chooses its own rate; the app can only hold it below a limit. So
   // there "Automatic" is already the highest quality, and the other choices are limits.
@@ -976,12 +985,100 @@ Future<void> showExportSheet(EditorScreenState ed) async {
     isScrollControlled: true,
     builder: (c) => StatefulBuilder(builder: (c, set) {
       if (planText == null && token == 0) replan(set);
+      final gif = format == 'gif';
+      final (gw, gh) = gifSize(gifWidth, canvasW, canvasH);
+      final gifFrames = gifFrameCount(p.durationMs, gifFps);
+      final gifBytes = estimateGifBytes(gw, gh, gifFrames);
+      final gifTooLong = gifFrames > gifMaxFrames;
       return SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Export', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
+            Wrap(spacing: 8, children: [
+              for (final f in const {'video': 'Video', 'gif': 'GIF'}.entries)
+                ChoiceChip(
+                  key: Key('format-${f.key}'),
+                  label: Text(f.value),
+                  selected: format == f.key,
+                  onSelected: (_) => set(() => format = f.key),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            if (gif) ...[
+              const Text('Width', style: TextStyle(color: Colors.white70)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                for (final w in widths)
+                  Builder(builder: (_) {
+                    final (cw, ch) = gifSize(w, canvasW, canvasH);
+                    return ChoiceChip(
+                      key: Key('gifWidth-$w'),
+                      label: Text('$cw×$ch'),
+                      selected: gifWidth == w,
+                      onSelected: (_) => set(() => gifWidth = w),
+                    );
+                  }),
+              ]),
+              const SizedBox(height: 12),
+              const Text('Frames per second', style: TextStyle(color: Colors.white70)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                for (final r in gifRates)
+                  ChoiceChip(
+                    key: Key('gifFps-$r'),
+                    label: Text('$r'),
+                    selected: gifFps == r,
+                    onSelected: (_) => set(() => gifFps = r),
+                  ),
+              ]),
+              const SizedBox(height: 12),
+              const Text('Repeat', style: TextStyle(color: Colors.white70)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                ChoiceChip(
+                  key: const Key('gifLoop-forever'),
+                  label: const Text('Forever'),
+                  selected: gifLoop,
+                  onSelected: (_) => set(() => gifLoop = true),
+                ),
+                ChoiceChip(
+                  key: const Key('gifLoop-once'),
+                  label: const Text('Play once'),
+                  selected: !gifLoop,
+                  onSelected: (_) => set(() => gifLoop = false),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              Text(
+                '${formatTime(p.durationMs)} · $gifFrames frames · no sound · saved to '
+                '${Platform.isIOS ? 'Photos' : 'your gallery in Pictures/Lossless Studio'}',
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Roughly ${formatBytes(gifBytes)}. A calm picture gives a much smaller file, a busy one a bigger one.',
+                key: const Key('gifSize'),
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              if (gifTooLong || gifFrames > 450 || gifBytes > 40000000) ...[
+                const SizedBox(height: 8),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Icon(Icons.warning_amber_rounded, color: Colors.orangeAccent, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      gifTooLong
+                          ? 'Too long for a GIF: more than $gifMaxFrames frames. Shorten the video, lower the frames per second, or export a video.'
+                          : 'GIFs get big quickly. For a video this long, a smaller width, fewer frames per second or a normal video is the better choice.',
+                      key: const Key('gifWarning'),
+                      style: const TextStyle(color: Colors.orangeAccent, fontSize: 12),
+                    ),
+                  ),
+                ]),
+              ],
+            ] else ...[
             const Text('Resolution', style: TextStyle(color: Colors.white70)),
             const SizedBox(height: 6),
             Wrap(spacing: 8, runSpacing: 4, children: [
@@ -1110,14 +1207,15 @@ Future<void> showExportSheet(EditorScreenState ed) async {
                 ]),
               ],
             ],
+            ],
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
               child: FilledButton(
                 key: const Key('exportGo'),
-                onPressed: () => Navigator.pop(c, true),
+                onPressed: gif && gifTooLong ? null : () => Navigator.pop(c, true),
                 style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-                child: const Text('Export video', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                child: Text(gif ? 'Export GIF' : 'Export video', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               ),
             ),
           ]),
@@ -1126,6 +1224,19 @@ Future<void> showExportSheet(EditorScreenState ed) async {
     }),
   );
   if (go != true || !ed.mounted) return;
+  final gif = format == 'gif';
+  if (format != p.format || (gif && (gifWidth != p.gifWidth || gifFps != p.gifFps || gifLoop != p.gifLoop))) {
+    p
+      ..format = format
+      ..gifWidth = gif ? gifWidth : p.gifWidth
+      ..gifFps = gifFps
+      ..gifLoop = gifLoop;
+    ed.commit(preview: false);
+  }
+  if (gif) {
+    await exportGif(ed, width: gifWidth, fps: gifFps, loop: gifLoop);
+    return;
+  }
   if (res != p.resolution || quality != p.quality || customMbps != p.customMbps) {
     p
       ..resolution = res
@@ -1138,16 +1249,22 @@ Future<void> showExportSheet(EditorScreenState ed) async {
   final texts = [for (final t in p.texts) await renderTextPng(t, w, dir)];
   final spec = buildSpec(p, w, h,
       texts: texts, original: p.aspect == 'original' && res == 'original', bitrate: engineRate(w, h));
-  final now = DateTime.now();
-  String two(int v) => v.toString().padLeft(2, '0');
-  final safe = p.name.replaceAll(RegExp(r'[^\w\- ]+'), '').trim().replaceAll(' ', '_');
-  final name = '${safe.isEmpty ? 'LosslessStudio' : safe}_${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}.mp4';
+  final name = exportFileName(p, 'mp4');
   if (!ed.mounted) return;
   await showDialog<void>(
     context: ed.context,
     barrierDismissible: false,
     builder: (_) => _ExportDialog(spec: spec, name: name),
   );
+}
+
+/// "My_trip_20261228_165301.gif": the project's name and the time, safe for any file system.
+String exportFileName(Project p, String ext) {
+  final now = DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  final safe = p.name.replaceAll(RegExp(r'[^\w\- ]+'), '').trim().replaceAll(' ', '_');
+  return '${safe.isEmpty ? 'LosslessStudio' : safe}_${now.year}${two(now.month)}${two(now.day)}_'
+      '${two(now.hour)}${two(now.minute)}${two(now.second)}.$ext';
 }
 
 class _ExportDialog extends StatefulWidget {

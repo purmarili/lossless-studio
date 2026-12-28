@@ -295,4 +295,86 @@ enum Media {
       }
     }
   }
+
+  /// Saves a picture file to Photos as it is. A GIF keeps its animation this way.
+  static func saveImageToPhotos(_ file: URL, completion: @escaping (Error?) -> Void) {
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      guard status == .authorized || status == .limited else {
+        completion(EngineError("Allow Lossless Studio to add photos in Settings › Privacy › Photos."))
+        return
+      }
+      PHPhotoLibrary.shared().performChanges({
+        let request = PHAssetCreationRequest.forAsset()
+        request.addResource(with: .photo, fileURL: file, options: nil)
+      }) { ok, error in
+        completion(ok ? nil : (error ?? EngineError("Could not save to Photos")))
+      }
+    }
+  }
+}
+
+/// Reads single frames of a video as raw RGBA, scaled to the size asked for (used to turn an
+/// exported video into a GIF). The file stays open between calls; [close] lets go of it.
+final class FrameReader {
+  private var generator: AVAssetImageGenerator?
+  private var open = ""
+  private var lastMs: Int64 = 0
+  private let lock = NSLock()
+
+  func rgba(uri: String, timeMs: Int64, width: Int, height: Int) throws -> Data {
+    lock.lock()
+    defer { lock.unlock() }
+    if open != uri || generator == nil {
+      let asset = AVURLAsset(url: Media.url(uri))
+      let g = AVAssetImageGenerator(asset: asset)
+      g.appliesPreferredTrackTransform = true
+      g.requestedTimeToleranceBefore = .zero
+      g.requestedTimeToleranceAfter = .zero
+      generator = g
+      open = uri
+      lastMs = max(0, toMs(asset.duration) - 1)
+    }
+    guard let g = generator else { throw EngineError("Could not open the video") }
+    let t = min(max(0, timeMs), lastMs)
+    var image: CGImage
+    do {
+      image = try g.copyCGImage(at: ms(t), actualTime: nil)
+    } catch {
+      // The very last frames cannot always be decoded exactly: take the nearest one instead.
+      let loose = AVAssetImageGenerator(asset: g.asset)
+      loose.appliesPreferredTrackTransform = true
+      loose.requestedTimeToleranceBefore = ms(200)
+      loose.requestedTimeToleranceAfter = ms(200)
+      image = try loose.copyCGImage(at: ms(t), actualTime: nil)
+    }
+    var data = Data(count: width * height * 4)
+    let drawn: Bool = data.withUnsafeMutableBytes { raw in
+      guard let ctx = CGContext(
+        data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+      else { return false }
+      ctx.interpolationQuality = .high
+      ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard drawn else { throw EngineError("Could not read the frame at \(timeMs) ms") }
+    // The unused fourth byte is undefined: make it fully opaque.
+    data.withUnsafeMutableBytes { raw in
+      let p = raw.bindMemory(to: UInt8.self)
+      var i = 3
+      while i < p.count {
+        p[i] = 255
+        i += 4
+      }
+    }
+    return data
+  }
+
+  func close() {
+    lock.lock()
+    generator = nil
+    open = ""
+    lock.unlock()
+  }
 }

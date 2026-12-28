@@ -34,6 +34,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
     private var pendingPick: MethodChannel.Result? = null
     private var pendingPermission: MethodChannel.Result? = null
     private val recorder = VoiceRecorder(ctx)
+    private val frames = FrameReader()
     private val askMic: ActivityResultLauncher<String> =
         activity.activityResultRegistry.register("ls_mic", ActivityResultContracts.RequestPermission()) { granted ->
             pendingPermission?.success(granted)
@@ -209,6 +210,9 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
             "export" -> {
                 val spec = ProjectSpec.parse(call.argument<String>("project")!!)
                 val name = call.argument<String>("name") ?: "LosslessStudio_${System.currentTimeMillis()}.mp4"
+                // toFile: the video is only a step on the way (a GIF is made from it). It is not
+                // saved to the gallery, and the service keeps running until "exportEnd".
+                val toFile = call.argument<Boolean>("toFile") ?: false
                 exporter?.cancel()
                 preview.pause()
                 keepAwake(true)
@@ -221,7 +225,9 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                         emit(mapOf("type" to "exportProgress", "progress" to it))
                     },
                     onDone = { file, how ->
-                        io.execute {
+                        if (toFile) {
+                            emit(mapOf("type" to "exportDone", "uri" to Uri.fromFile(file).toString(), "how" to how))
+                        } else io.execute {
                             try {
                                 val uri = Media.saveToGallery(ctx, file, name)
                                 file.delete()
@@ -241,7 +247,41 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
                         ExportService.stop(ctx, error = if (inBackground) it else null)
                         emit(mapOf("type" to "exportError", "message" to it))
                     },
+                    forceSdr = toFile,
                 ).also { it.start() }
+                result.success(null)
+            }
+            "frame" -> {
+                val uri = call.argument<String>("uri")!!
+                val ms = call.argument<Number>("timeMs")!!.toLong()
+                val w = call.argument<Int>("w")!!
+                val h = call.argument<Int>("h")!!
+                background(result) { frames.rgba(ctx, Uri.parse(uri), ms, w, h) }
+            }
+            "frameClose" -> background(result) { frames.close(); null }
+            "saveImage" -> {
+                val file = java.io.File(Uri.parse(call.argument<String>("uri")!!).path!!)
+                val name = call.argument<String>("name")!!
+                background(result) {
+                    try {
+                        Media.saveImageToGallery(ctx, file, name, "image/gif").toString()
+                    } catch (e: Exception) {
+                        throw if (outOfSpace(e)) IllegalStateException(NO_SPACE) else e
+                    }
+                }
+            }
+            "exportNote" -> {
+                ExportService.progress(call.argument<Number>("progress")!!.toDouble())
+                result.success(null)
+            }
+            "exportEnd" -> {
+                // The end of an export that went on after its video step (see "toFile").
+                val error = call.argument<String>("error")
+                val finished = call.argument<Boolean>("finished") ?: false
+                keepAwake(false)
+                frames.close()
+                ExportService.stop(ctx, finished = finished && inBackground, error = if (inBackground) error else null)
+                java.io.File(ctx.cacheDir, "export").listFiles()?.forEach { it.delete() }
                 result.success(null)
             }
             "storage" -> background(result) { mapOf("free" to Media.freeBytes(ctx)) }
@@ -254,8 +294,9 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
             }
             "share" -> {
                 val uri = Uri.parse(call.argument<String>("uri"))
+                val mime = call.argument<String>("mime") ?: "video/mp4"
                 val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "video/mp4"
+                    type = mime
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
@@ -264,7 +305,12 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
             }
             "open" -> {
                 val uri = Uri.parse(call.argument<String>("uri"))
-                activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                val mime = call.argument<String>("mime") ?: "video/mp4"
+                try {
+                    activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    return result.error("engine", "No app on this phone can open this file", null)
+                }
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -305,6 +351,7 @@ class Engine(private val activity: FlutterFragmentActivity, flutterEngine: Flutt
     fun dispose() {
         exporter?.cancel()
         ExportService.stop(ctx)
+        frames.close()
         preview.release()
         pickVisual.unregister()
         pickAudio.unregister()

@@ -11,6 +11,8 @@ import UIKit
 final class Exporter {
   private let spec: ProjectSpec
   private let name: String
+  /// The video is only a step (a GIF is made from it): it is not saved to Photos.
+  private let toFile: Bool
   private let emit: ([String: Any]) -> Void
   private var session: AVAssetExportSession?
   private var timer: Timer?
@@ -20,9 +22,10 @@ final class Exporter {
   private var observer: NSObjectProtocol?
   private static let maxRestarts = 3
 
-  init(spec: ProjectSpec, name: String, emit: @escaping ([String: Any]) -> Void) {
+  init(spec: ProjectSpec, name: String, toFile: Bool = false, emit: @escaping ([String: Any]) -> Void) {
     self.spec = spec
     self.name = name
+    self.toFile = toFile
     self.emit = emit
     observer = NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -123,6 +126,10 @@ final class Exporter {
       if cancelled { return }
       switch s.status {
       case .completed:
+        if toFile {
+          send(["type": "exportDone", "uri": url.absoluteString, "how": how])
+          return
+        }
         Media.saveToPhotos(url) { error in
           if let error {
             self.fail(Self.outOfSpace(error as NSError)

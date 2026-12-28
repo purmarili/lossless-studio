@@ -4,6 +4,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'gif.dart' show gifRates;
+
 int _id = DateTime.now().microsecondsSinceEpoch;
 String newId() => (_id++).toRadixString(36);
 
@@ -462,6 +464,10 @@ class Project {
   String background = 'black'; // black | blur (behind clips that don't fill the frame)
   String quality = 'auto'; // export quality, see [qualities]
   double customMbps = 0; // video bit rate for quality 'custom' (0 = not chosen yet)
+  String format = 'video'; // what the last export made: video | gif
+  int gifWidth = 480; // see gif.dart
+  int gifFps = 15;
+  bool gifLoop = true; // repeat forever, or play once
 
   Project({String? id, required this.name, DateTime? updated})
       : id = id ?? newId(),
@@ -539,6 +545,7 @@ class Project {
         'audios': audios.map((a) => a.toJson()).toList(),
         'aspect': aspect, 'resolution': resolution, 'background': background,
         'quality': quality, 'customMbps': customMbps,
+        'format': format, 'gifWidth': gifWidth, 'gifFps': gifFps, 'gifLoop': gifLoop,
       };
 
   factory Project.fromJson(Map m) {
@@ -552,7 +559,11 @@ class Project {
       ..resolution = (m['resolution'] as String?) ?? 'original'
       ..background = (m['background'] as String?) ?? 'black'
       ..quality = qualities.containsKey(m['quality']) ? m['quality'] as String : 'auto'
-      ..customMbps = _d(m['customMbps']);
+      ..customMbps = _d(m['customMbps'])
+      ..format = m['format'] == 'gif' ? 'gif' : 'video'
+      ..gifWidth = m['gifWidth'] is num && (m['gifWidth'] as num) >= 2 ? (m['gifWidth'] as num).toInt() : 480
+      ..gifFps = gifRates.contains(m['gifFps']) ? m['gifFps'] as int : 15
+      ..gifLoop = m['gifLoop'] != false;
     final old = m['music']; // version 1 had a single music track
     if (old is Map && p.audios.isEmpty) {
       p.audios.add(AudioItem(MediaInfo.fromMap(old['media'] as Map),

@@ -1,6 +1,7 @@
 import AVKit
 import Flutter
 import PhotosUI
+import QuickLook
 import UIKit
 import UniformTypeIdentifiers
 
@@ -15,6 +16,8 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
   private var exporter: Exporter?
   private var pendingPick: FlutterResult?
   private let recorder = VoiceRecorder()
+  private let frames = FrameReader()
+  private var quickLook: FilePreview?
   private let captions = SpeechCaptions()
   private let work = DispatchQueue(label: "lossless-studio.engine", qos: .userInitiated, attributes: .concurrent)
 
@@ -237,13 +240,17 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
         preview?.pause()
         let name = str("name").isEmpty ? "LosslessStudio.mp4" : str("name")
         let title = (name as NSString).deletingPathExtension
-        let e = Exporter(spec: spec, name: name) { [weak self] event in
+        // toFile: the video is only a step on the way (a GIF is made from it). It is not saved
+        // to Photos, and the export lasts until "exportEnd".
+        let toFile = args["toFile"] as? Bool ?? false
+        let e = Exporter(spec: spec, name: name, toFile: toFile) { [weak self] event in
           switch event["type"] as? String {
           case "exportProgress":
             if event["restarted"] as? Bool == true { BackgroundRun.shared.begin(title: title) }
-            BackgroundRun.shared.progress(event["progress"] as? Double ?? 0)
+            BackgroundRun.shared.progress((event["progress"] as? Double ?? 0) * (toFile ? 0.45 : 1))
           case "exportWaiting": BackgroundRun.shared.end(success: false)
           case "exportDone":
+            if toFile { break }
             BackgroundRun.shared.end(success: true)
             UIApplication.shared.isIdleTimerDisabled = false
           case "exportError":
@@ -271,6 +278,49 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
       UIApplication.shared.isIdleTimerDisabled = false
       result(nil)
 
+    case "frame":
+      let uri = str("uri"), t = int("timeMs"), w = Int(int("w")), h = Int(int("h"))
+      background(result) { [frames] in
+        FlutterStandardTypedData(bytes: try frames.rgba(uri: uri, timeMs: t, width: w, height: h))
+      }
+
+    case "frameClose":
+      frames.close()
+      result(nil)
+
+    case "saveImage":
+      guard let url = URL(string: str("uri")) else {
+        result(FlutterError(code: "engine", message: "No file", details: nil))
+        return
+      }
+      Media.saveImageToPhotos(url) { error in
+        DispatchQueue.main.async {
+          if let error {
+            let message = Exporter.outOfSpace(error as NSError)
+              ? "Not enough free storage on this iPhone to save the GIF to Photos. Free up some space and export again."
+              : error.localizedDescription
+            result(FlutterError(code: "engine", message: message, details: nil))
+          } else {
+            result(url.absoluteString)
+          }
+        }
+      }
+
+    case "exportNote":
+      BackgroundRun.shared.progress((args["progress"] as? NSNumber)?.doubleValue ?? 0)
+      result(nil)
+
+    case "exportEnd":
+      // The end of an export that went on after its video step (see "toFile").
+      frames.close()
+      exporter = nil
+      BackgroundRun.shared.end(success: args["finished"] as? Bool ?? false)
+      UIApplication.shared.isIdleTimerDisabled = false
+      for f in (try? FileManager.default.contentsOfDirectory(at: Media.exportDir, includingPropertiesForKeys: nil)) ?? [] {
+        try? FileManager.default.removeItem(at: f)
+      }
+      result(nil)
+
     case "storage":
       // Free space as iOS counts it for things the user asked for (it can clear caches for these).
       let home = URL(fileURLWithPath: NSHomeDirectory())
@@ -291,6 +341,16 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
 
     case "open":
       guard let url = URL(string: str("uri")), let top = Self.topViewController() else {
+        result(nil)
+        return
+      }
+      if str("mime").hasPrefix("image/") {
+        // A picture (an animated GIF): Quick Look shows it moving.
+        let preview = FilePreview(url)
+        quickLook = preview
+        let vc = QLPreviewController()
+        vc.dataSource = preview
+        top.present(vc, animated: true)
         result(nil)
         return
       }
@@ -366,5 +426,15 @@ public class LsEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler, PHPi
     var vc = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
     while let presented = vc?.presentedViewController { vc = presented }
     return vc
+  }
+}
+
+/// One file for Quick Look.
+final class FilePreview: NSObject, QLPreviewControllerDataSource {
+  private let url: URL
+  init(_ url: URL) { self.url = url }
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+    url as NSURL
   }
 }
