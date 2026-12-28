@@ -28,6 +28,15 @@ Read this first when picking the work up on another computer. The app itself is 
   the iPhone can only hold its preset below a size with `fileLengthLimit`), and a dialog when a
   few added clips lie the other way than the rest (`turnedOtherWay`). Android: engine and UI
   tests pass on the emulator (`integration_test/engine_test.dart`, `ui_test.dart`).
+* Version 1.3.0 (2026-12-28, in the code, **not sent to any store**): export as an animated GIF
+  (issue #5). `lib/gif_export.dart` runs it in three steps: the engine renders the edit as a small
+  video inside the app (`export` with `toFile`; Android forces H.264 SDR), the frames are read
+  back as RGBA (`frame`: `FrameReader` in `Tools.kt` and in `Media.swift`) and packed by the
+  writer in `lib/gif.dart` in an isolate, and `saveImage` saves the file to the gallery / Photos.
+  Tests: `test/gif_test.dart` (the writer), three GIF tests in `integration_test/engine_test.dart`
+  (pass on the Android emulator and on the iOS simulator in the cloud) and two in `ui_test.dart`
+  (Android emulator). Not yet tried on a real phone; opening and sharing the finished GIF was not
+  exercised by a test.
 * What every app can do, what is missing and what is planned: [../FEATURES.md](../FEATURES.md).
 
 ## Feature parity with the desktop app

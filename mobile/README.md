@@ -24,6 +24,17 @@ and autosaved projects. Exports are lossless when nothing needs re-encoding. An 
 turned into a video clip when it is added (`Gif.kt`, `Gif.swift`). Before an export the app shows
 about how large the video will be and how much storage is free.
 
+**Export as an animated GIF**: the export sheet has a **Format** choice (Video / Animated GIF).
+For a GIF you choose the width (240 to 640, never larger than the video), 10 to 25 frames per
+second and whether it repeats; the sheet shows a rough size and warns when the video is long for a
+GIF (3,000 frames is the most). It works in three steps (`lib/gif_export.dart`): the engine
+renders the edit as a small video inside the app (`export` with `toFile`), the frames are read
+back as RGBA (`frame`) and packed by the GIF writer in `lib/gif.dart` in a background isolate
+(palette from the video by median cut, ordered dither only where the palette is not close enough,
+only the changed rectangle of each frame stored, LZW), and `saveImage` puts the file into
+`Pictures/Lossless Studio` (Android) or Photos (iPhone). `tool/gif_from_raw.dart` runs the same
+writer on raw frames on a computer, to compare sizes and quality with FFmpeg.
+
 The **Style** tool of a clip pixelates it (you choose how many pixels the whole picture has: 1, 4,
 8 … up to 65,536) or gives it a look: glitch, VHS,
 film grain, poster, sketch, negative or mirror; both can be copied to all clips. The export sheet
